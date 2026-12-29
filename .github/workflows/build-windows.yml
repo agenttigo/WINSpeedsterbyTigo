@@ -51,11 +51,11 @@ jobs:
       - name: Install frontend dependencies
         run: pnpm --dir ui install --frozen-lockfile
 
-      - name: Run Rust unit tests
-        run: cargo test --workspace --locked
-
       - name: Build frontend
         run: pnpm --dir ui build
+
+      - name: Run Rust unit tests
+        run: cargo test --workspace --locked
 
       - name: Install Tauri CLI
         run: cargo install tauri-cli --version "=2.12.2" --locked
@@ -90,6 +90,7 @@ jobs:
 
       - name: Attest build provenance (GitHub-signed)
         if: github.event_name != 'pull_request'
+        continue-on-error: true
         uses: actions/attest-build-provenance@v4
         with:
           subject-path: |
