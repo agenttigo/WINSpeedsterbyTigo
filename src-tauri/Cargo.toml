@@ -1,0 +1,33 @@
+[package]
+name = "winspeedster"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "WINSpeedster by Tigo: Lightweight Windows Optimizer & Cleaner"
+
+[lib]
+name = "winspeedster_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+ws-types.workspace = true
+ws-platform.workspace = true
+ws-cleaner.workspace = true
+ws-optimizer.workspace = true
+ws-drivers.workspace = true
+ws-security.workspace = true
+ws-rollback.workspace = true
+ws-helper.workspace = true
+
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]

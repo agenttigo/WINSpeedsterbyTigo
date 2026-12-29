@@ -1,0 +1,15 @@
+[package]
+name = "ws-drivers"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+ws-types.workspace = true
+ws-platform.workspace = true
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+walkdir.workspace = true
+
+[target.'cfg(not(windows))'.dependencies]
+directories.workspace = true

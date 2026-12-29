@@ -1,0 +1,184 @@
+import {
+  Broom,
+  ClockCounterClockwise,
+  Cpu,
+  Gauge,
+  GearSix,
+  HardDrive,
+  Moon,
+  ShieldCheck,
+  SquaresFour,
+  Sun,
+} from "@phosphor-icons/react";
+import tigerMark from "../assets/tiger-mark.png";
+import type { Dict } from "../lib/i18n";
+import type { Lang, NavTab, Theme } from "../lib/types";
+
+interface SidebarProps {
+  activeTab: NavTab;
+  onSelect: (tab: NavTab) => void;
+  lang: Lang;
+  onToggleLang: () => void;
+  theme: Theme;
+  onToggleTheme: () => void;
+  isMockMode: boolean;
+  appVersion: string;
+  overviewLoaded: boolean;
+  dict: Dict;
+}
+
+export function Sidebar({
+  activeTab,
+  onSelect,
+  lang,
+  onToggleLang,
+  theme,
+  onToggleTheme,
+  isMockMode,
+  appVersion,
+  overviewLoaded,
+  dict,
+}: SidebarProps) {
+  const maintainItems: { id: NavTab; label: string; icon: typeof SquaresFour }[] = [
+    { id: "dashboard", label: dict.navDashboard, icon: SquaresFour },
+    { id: "cleaner", label: dict.navCleaner, icon: Broom },
+    { id: "storage", label: dict.navStorage, icon: HardDrive },
+    { id: "optimizer", label: dict.navOptimizer, icon: Gauge },
+    { id: "drivers", label: dict.navDrivers, icon: Cpu },
+    { id: "security", label: dict.navSecurity, icon: ShieldCheck },
+  ];
+
+  const systemItems: { id: NavTab; label: string; icon: typeof GearSix }[] = [
+    { id: "rollback", label: dict.navRollback, icon: ClockCounterClockwise },
+    { id: "settings", label: dict.navSettings, icon: GearSix },
+  ];
+
+  const renderGroup = (
+    heading: string,
+    items: { id: NavTab; label: string; icon: typeof SquaresFour }[]
+  ) => (
+    <div>
+      <div className="mb-1.5 hidden px-2.5 text-[11px] font-medium text-[var(--ws-ink-muted)] lg:block">
+        {heading}
+      </div>
+      <ul className="space-y-1">
+        {items.map(({ id, label, icon: Icon }) => {
+          const active = activeTab === id;
+          return (
+            <li key={id}>
+              <button
+                type="button"
+                onClick={() => onSelect(id)}
+                aria-current={active ? "page" : undefined}
+                aria-label={label}
+                title={label}
+                className={`relative flex w-full items-center justify-center gap-2.5 rounded-[12px] px-2.5 py-2 text-[13.5px] font-medium transition-all duration-150 lg:justify-start lg:px-3 ${
+                  active
+                    ? "border border-[var(--ws-active-border)] bg-[var(--ws-active-bg)] text-[var(--ws-active-ink)] shadow-sm"
+                    : "border border-transparent text-[var(--ws-ink-secondary)] hover:bg-[var(--ws-pill-bg)] hover:text-[var(--ws-ink)]"
+                }`}
+              >
+                {active && (
+                  <span
+                    className="absolute left-1 top-1/2 hidden h-4 w-[3px] -translate-y-1/2 rounded-full bg-[var(--ws-red)] lg:block"
+                    aria-hidden="true"
+                  />
+                )}
+                <Icon
+                  size={17}
+                  weight={active ? "duotone" : "regular"}
+                  aria-hidden="true"
+                  className={active ? "lg:ml-1 text-[var(--ws-red)]" : "opacity-85"}
+                />
+                <span className="hidden truncate lg:inline">{label}</span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+
+  return (
+    <aside className="glass-chrome z-[var(--ws-z-chrome)] flex h-full w-[76px] shrink-0 flex-col rounded-[var(--ws-radius-shell)] p-3 transition-[width] duration-200 lg:w-[244px] lg:p-4">
+      {/* Brand mark inside dark obsidian capsule so white Tiger speed chevrons stay sharp in both themes */}
+      <button
+        type="button"
+        onClick={() => onSelect("dashboard")}
+        aria-label="WINSpeedster by Tigo"
+        className="group mb-5 flex items-center justify-center gap-3 rounded-[16px] p-1.5 text-left transition hover:bg-[var(--ws-row-hover)] lg:justify-start"
+      >
+        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[12px] bg-[#111114] shadow-sm ring-1 ring-black/15 dark:ring-white/15">
+          <img
+            src={tigerMark}
+            alt=""
+            className="h-8 w-8 scale-110 object-contain transition-transform duration-200 group-hover:scale-[1.15]"
+          />
+        </div>
+        <div className="hidden min-w-0 leading-tight lg:block">
+          <div className="flex items-baseline gap-0.5 text-[15.5px] tracking-[-0.02em]">
+            <span className="font-semibold text-[var(--ws-ink)]">WIN</span>
+            <span className="font-extrabold italic text-[var(--ws-ink)]">Speedster</span>
+          </div>
+          <div className="mt-0.5 text-[11px] font-semibold text-[var(--ws-red-text)]">
+            by Tigo
+          </div>
+        </div>
+      </button>
+
+      {/* Navigation */}
+      <nav
+        aria-label={dict.navMaintain}
+        className="flex flex-1 flex-col gap-5 overflow-y-auto pr-0.5"
+      >
+        {renderGroup(dict.navMaintain, maintainItems)}
+        {renderGroup(dict.navSystem, systemItems)}
+      </nav>
+
+      {/* Footer controls */}
+      <div className="mt-4 space-y-2 border-t border-[var(--ws-glass-border)] pt-3.5">
+        <div className="flex flex-col items-center justify-between gap-2 lg:flex-row lg:px-1">
+          {overviewLoaded && isMockMode ? (
+            <span className="hidden rounded-[6px] bg-[var(--ws-red-soft)] px-2 py-0.5 text-[10px] font-bold tracking-wider text-[var(--ws-red-text)] lg:inline-flex">
+              {dict.devMockBadge}
+            </span>
+          ) : (
+            <span className="hidden rounded-[6px] bg-[var(--ws-pill-bg)] px-2 py-0.5 font-mono text-[10.5px] font-semibold text-[var(--ws-ink-muted)] lg:inline-flex">
+              v{appVersion}
+            </span>
+          )}
+
+          <div className="flex flex-col items-center gap-1.5 lg:flex-row">
+            <button
+              type="button"
+              onClick={onToggleTheme}
+              aria-label={theme === "dark" ? dict.themeLight : dict.themeDark}
+              title={theme === "dark" ? dict.themeLight : dict.themeDark}
+              className="btn-ghost flex h-7 w-7 items-center justify-center rounded-[8px] p-0"
+            >
+              {theme === "dark" ? (
+                <Sun size={14} weight="duotone" aria-hidden="true" />
+              ) : (
+                <Moon size={14} weight="duotone" aria-hidden="true" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={onToggleLang}
+              aria-label={`${dict.languageLabel}: ${lang === "hu" ? "Magyar" : "English"}`}
+              title={`${dict.languageLabel}: HU / EN`}
+              className="btn-ghost h-7 rounded-[8px] px-2 text-[11px] font-bold"
+            >
+              {lang === "hu" ? "HU" : "EN"}
+            </button>
+          </div>
+        </div>
+
+        <div className="hidden px-1.5 text-[11px] text-[var(--ws-ink-muted)] lg:block">
+          {dict.zeroBgLabel}
+        </div>
+      </div>
+    </aside>
+  );
+}

@@ -1,0 +1,29 @@
+# Build outputs
+/target/
+/src-tauri/target/
+/src-tauri/binaries/
+/ui/dist/
+/ui/node_modules/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.vscode/
+.idea/
+
+# Logs
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# Secrets & local state
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+settings.json
+vt_key.*

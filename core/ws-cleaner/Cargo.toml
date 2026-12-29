@@ -1,0 +1,15 @@
+[package]
+name = "ws-cleaner"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+ws-types.workspace = true
+ws-platform.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+walkdir.workspace = true
+rayon.workspace = true
+sha2.workspace = true
+chrono.workspace = true
+glob.workspace = true

@@ -1,0 +1,201 @@
+pub mod duplicates;
+pub mod engine;
+pub mod safety;
+pub mod storage;
+
+pub use duplicates::find_duplicates;
+pub use engine::{clean_rules, delete_specific_files, load_default_rules, scan_rules};
+pub use safety::is_protected_path;
+pub use storage::analyze_storage;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::path::{Path, PathBuf};
+    use ws_platform::SystemProvider;
+    use ws_types::{CleanerCategory, CleanerRisk, CleanerRule, RestorePointInfo, SystemOverview};
+
+    struct TestProvider {
+        base: PathBuf,
+    }
+
+    impl SystemProvider for TestProvider {
+        fn get_system_overview(&self) -> SystemOverview {
+            unreachable!()
+        }
+        fn is_elevated(&self) -> bool {
+            true
+        }
+        fn is_mock_mode(&self) -> bool {
+            true
+        }
+        fn expand_env_path(&self, raw: &str) -> Option<PathBuf> {
+            Some(self.base.join(raw.replace("%TEST%", "").trim_start_matches(['/', '\\'])))
+        }
+        fn query_recycle_bin(&self) -> Result<(u64, u64), String> {
+            Ok((0, 0))
+        }
+        fn empty_recycle_bin(&self) -> Result<(u64, u64), String> {
+            Ok((0, 0))
+        }
+        fn list_restore_points(&self) -> Result<Vec<RestorePointInfo>, String> {
+            Ok(vec![])
+        }
+        fn create_restore_point(&self, _description: &str) -> Result<RestorePointInfo, String> {
+            unreachable!()
+        }
+        fn default_scan_roots(&self) -> Vec<String> {
+            vec![self.base.to_string_lossy().to_string()]
+        }
+        fn reset_mock_sandbox(&self) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    fn make_temp_dir(label: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("ws_cleaner_test_{label}_{nanos}"));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn default_rules_load_cleanly() {
+        let rules = load_default_rules();
+        assert!(rules.len() >= 14);
+        assert!(rules.iter().any(|r| r.is_recycle_bin));
+        assert!(rules.iter().any(|r| r.category == CleanerCategory::Browsers));
+    }
+
+    #[test]
+    fn safety_blocks_critical_and_whitelisted_paths() {
+        let wl = vec!["C:\\Users\\Alice\\KeepMe".to_string()];
+        assert!(is_protected_path(Path::new("C:\\Windows\\System32\\cmd.exe"), &wl));
+        assert!(is_protected_path(Path::new("C:\\Windows\\WinSxS\\abc"), &wl));
+        assert!(is_protected_path(Path::new("C:\\Program Files\\App\\a.dll"), &wl));
+        assert!(is_protected_path(Path::new("/System/Library/CoreServices"), &wl));
+        assert!(is_protected_path(Path::new("C:\\Users\\Alice\\KeepMe\\notes.txt"), &wl));
+        assert!(is_protected_path(Path::new("C:\\"), &wl));
+        assert!(!is_protected_path(Path::new("/tmp/ws_safe_cache/file.tmp"), &wl));
+    }
+
+    #[test]
+    fn scan_and_clean_respects_whitelist() {
+        let dir = make_temp_dir("roundtrip");
+        let cache = dir.join("cache");
+        let keep = cache.join("keep");
+        fs::create_dir_all(&keep).unwrap();
+        let f_del = cache.join("a.tmp");
+        let f_keep = keep.join("b.tmp");
+        fs::write(&f_del, vec![1u8; 4096]).unwrap();
+        fs::write(&f_keep, vec![2u8; 2048]).unwrap();
+
+        let provider = TestProvider { base: dir.clone() };
+        let rule = CleanerRule {
+            id: "test_rule".into(),
+            category: CleanerCategory::WindowsSystem,
+            name_hu: "Teszt".into(),
+            name_en: "Test".into(),
+            description_hu: "".into(),
+            description_en: "".into(),
+            paths: vec!["%TEST%/cache".into()],
+            patterns: vec!["*.tmp".into()],
+            risk: CleanerRisk::Safe,
+            requires_admin: false,
+            default_enabled: true,
+            is_recycle_bin: false,
+        };
+        let wl = vec![keep.to_string_lossy().to_string()];
+
+        let scan = scan_rules(&provider, &[rule.clone()], &wl);
+        assert_eq!(scan.total_files, 1);
+        assert_eq!(scan.total_bytes, 4096);
+
+        let cleaned = clean_rules(&provider, &[rule], &["test_rule".into()], &wl);
+        assert_eq!(cleaned.deleted_files, 1);
+        assert_eq!(cleaned.freed_bytes, 4096);
+        assert!(!f_del.exists());
+        assert!(f_keep.exists());
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn storage_analyzer_computes_totals() {
+        let dir = make_temp_dir("storage");
+        fs::create_dir_all(dir.join("sub")).unwrap();
+        fs::write(dir.join("root.bin"), vec![0u8; 1000]).unwrap();
+        fs::write(dir.join("sub/big.mp4"), vec![0u8; 5000]).unwrap();
+
+        let res = analyze_storage(&dir, &[]).unwrap();
+        assert_eq!(res.total_bytes, 6000);
+        assert_eq!(res.file_count, 2);
+        assert_eq!(res.largest_files[0].name, "big.mp4");
+        assert_eq!(res.folders[0].name, "sub");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn duplicate_finder_distinguishes_middle_bytes() {
+        let dir = make_temp_dir("dups");
+        let mut a = vec![42u8; 20_000];
+        let b = a.clone();
+        let mut c = a.clone();
+        // Same head 4KB and tail 4KB, different middle byte
+        c[10_000] = 99;
+        a[10_000] = 42;
+
+        fs::write(dir.join("a.bin"), &a).unwrap();
+        fs::write(dir.join("b.bin"), &b).unwrap();
+        fs::write(dir.join("c.bin"), &c).unwrap();
+
+        let res = find_duplicates(&dir, 1024, &[]).unwrap();
+        assert_eq!(res.groups.len(), 1);
+        assert_eq!(res.groups[0].files.len(), 2);
+        assert_eq!(res.total_duplicate_files, 1);
+        assert_eq!(res.total_wasted_bytes, 20_000);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn safety_blocks_traversal_extended_unc_and_symlinks() {
+        let wl = vec!["C:\\Users\\Alice\\KeepMe".to_string()];
+
+        // Traversal bypasses
+        assert!(is_protected_path(Path::new("C:\\Windows\\Temp\\..\\System32\\cmd.exe"), &wl));
+        assert!(is_protected_path(Path::new("/tmp/../etc/passwd"), &wl));
+        assert!(is_protected_path(Path::new("C:\\Users\\Alice\\Other\\..\\KeepMe\\secret.txt"), &wl));
+
+        // Extended prefix, UNC, device, drive-relative, short names, root Windows files
+        assert!(is_protected_path(Path::new("\\\\?\\C:\\Windows\\System32\\cmd.exe"), &wl));
+        assert!(is_protected_path(Path::new("\\\\?\\C:\\"), &wl));
+        assert!(is_protected_path(Path::new("\\\\server\\share\\a.tmp"), &wl));
+        assert!(is_protected_path(Path::new("C:\\Windows\\explorer.exe"), &wl));
+        assert!(is_protected_path(Path::new("C:\\PROGRA~1\\App\\a.dll"), &wl));
+        assert!(is_protected_path(Path::new("C:Windows\\System32\\cmd.exe"), &wl));
+
+        // Cleaner-allowed Windows temp subdirectories remain allowed
+        assert!(!is_protected_path(Path::new("C:\\Windows\\Temp\\ok.tmp"), &wl));
+        assert!(!is_protected_path(Path::new("C:\\Windows\\SoftwareDistribution\\Download\\ok.cab"), &wl));
+
+        #[cfg(unix)]
+        {
+            let dir = make_temp_dir("symlink");
+            let real_file = dir.join("victim.txt");
+            let link_file = dir.join("link.txt");
+            fs::write(&real_file, b"keep").unwrap();
+            std::os::unix::fs::symlink(&real_file, &link_file).unwrap();
+
+            assert!(is_protected_path(&link_file, &[]));
+            let res = delete_specific_files(&[link_file.to_string_lossy().to_string()], &[]);
+            assert_eq!(res.deleted_files, 0);
+            assert_eq!(res.skipped_files, 1);
+            assert!(real_file.exists());
+            let _ = fs::remove_dir_all(dir);
+        }
+    }
+}

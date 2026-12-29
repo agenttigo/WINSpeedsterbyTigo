@@ -1,0 +1,24 @@
+[package]
+name = "ws-security"
+version.workspace = true
+edition.workspace = true
+
+[features]
+default = ["cloud"]
+cloud = ["dep:ureq"]
+
+[dependencies]
+ws-types.workspace = true
+ws-platform.workspace = true
+ws-cleaner.workspace = true
+chrono.workspace = true
+rayon.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+uuid.workspace = true
+walkdir.workspace = true
+ureq = { workspace = true, optional = true }
+
+[target.'cfg(not(windows))'.dependencies]
+directories.workspace = true

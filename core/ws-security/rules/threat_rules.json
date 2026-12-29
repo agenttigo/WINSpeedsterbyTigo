@@ -1,0 +1,92 @@
+[
+  {
+    "name": "WS_PowerShell_Encoded_Dropper",
+    "title": "Obfuscated PowerShell Dropper",
+    "descriptionHu": "Rejtett, kódolt PowerShell parancsot tartalmazó szkript észlelve.",
+    "descriptionEn": "Detected script invoking hidden or encoded PowerShell execution.",
+    "severity": "high",
+    "requireAll": ["powershell"],
+    "requireAny": ["-enc ", "-encodedcommand", "frombase64string"]
+  },
+  {
+    "name": "WS_PowerShell_DownloadCradle",
+    "title": "PowerShell Download Cradle",
+    "descriptionHu": "Távoli kódletöltésre és közvetlen futtatásra utaló minta.",
+    "descriptionEn": "Pattern resembling a remote download-and-execute cradle.",
+    "severity": "high",
+    "requireAll": ["downloadstring"],
+    "requireAny": ["iex", "invoke-expression", "webclient"]
+  },
+  {
+    "name": "WS_Defender_Tampering_Script",
+    "title": "Windows Defender Tampering Attempt",
+    "descriptionHu": "A Windows Defender kizárási listájának módosítására vagy kikapcsolására utaló parancs.",
+    "descriptionEn": "Script attempting to weaken or add exclusions to Windows Defender.",
+    "severity": "critical",
+    "requireAll": ["mppreference"],
+    "requireAny": ["-exclusionpath", "disablerealtimemonitoring", "disablebehaviormonitoring"]
+  },
+  {
+    "name": "WS_CryptoMiner_Stratum",
+    "title": "Cryptominer Pool Configuration",
+    "descriptionHu": "Kriptobányász pool kapcsolatra utaló szövegminta található a fájlban.",
+    "descriptionEn": "Contains stratum pool references typical of unauthorized cryptominers.",
+    "severity": "high",
+    "requireAll": ["stratum+"],
+    "requireAny": ["xmrig", "cryptonight", "randomx", "pool."]
+  },
+  {
+    "name": "WS_Infostealer_BrowserTarget",
+    "title": "Browser Credential Harvesting Pattern",
+    "descriptionHu": "Böngésző-jelszavak kinyerésére utaló fájl- és API-hivatkozások.",
+    "descriptionEn": "References browser credential stores and DPAPI decryption calls.",
+    "severity": "critical",
+    "requireAll": ["login data", "local state"],
+    "requireAny": ["cryptunprotectdata", "dpapi", "cookies"]
+  },
+  {
+    "name": "WS_VBS_Shell_Dropper",
+    "title": "VBScript / WSH Dropper",
+    "descriptionHu": "Fájlletöltő és parancsfuttató VBScript/JScript minta.",
+    "descriptionEn": "Script host dropper combining HTTP download and shell execution.",
+    "severity": "high",
+    "requireAll": ["wscript.shell"],
+    "requireAny": ["msxml2.xmlhttp", "adodb.stream", "scripting.filesystemobject"]
+  },
+  {
+    "name": "WS_Credential_Dump_Ref",
+    "title": "Credential Dumping Reference",
+    "descriptionHu": "Memória-alapú jelszó-kinyerő eszközökre utaló aláírás.",
+    "descriptionEn": "Contains credential dumping keywords associated with Mimikatz/LSASS access.",
+    "severity": "critical",
+    "requireAll": ["sekurlsa"],
+    "requireAny": ["logonpasswords", "lsass.exe", "wdigest"]
+  },
+  {
+    "name": "WS_Suspicious_Schtasks_Hidden",
+    "title": "Suspicious Temp Persistence Task",
+    "descriptionHu": "Ideiglenes mappából induló ütemezett feladat létrehozása.",
+    "descriptionEn": "Creates a scheduled task pointing into Temp or AppData paths.",
+    "severity": "medium",
+    "requireAll": ["schtasks", "/create"],
+    "requireAny": ["appdata", "\\temp\\", "%temp%"]
+  },
+  {
+    "name": "WS_Batch_ShadowCopy_Wipe",
+    "title": "Shadow Copy Deletion Command",
+    "descriptionHu": "Rendszer-visszaállítási árnyékmásolatok törlésére utaló parancs.",
+    "descriptionEn": "Attempts to delete Volume Shadow Copies, common in ransomware scripts.",
+    "severity": "critical",
+    "requireAll": ["vssadmin", "delete shadows"],
+    "requireAny": ["/quiet", "/all"]
+  },
+  {
+    "name": "WS_Demo_Marker",
+    "title": "WINSpeedster Safe Test Signature",
+    "descriptionHu": "Ártalmatlan tesztaláírás a kártevőkereső motor működésének ellenőrzéséhez.",
+    "descriptionEn": "Harmless self-test marker verifying the WINSpeedster signature scanner.",
+    "severity": "medium",
+    "requireAll": ["winspeedster-safe-test-signature-v1"],
+    "requireAny": []
+  }
+]

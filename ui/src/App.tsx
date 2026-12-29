@@ -1,0 +1,294 @@
+import { useCallback, useEffect, useState } from "react";
+import { Sidebar } from "./components/Sidebar";
+import { ToastProvider, useToast } from "./components/ui/ToastProvider";
+import { api } from "./lib/api";
+import { getDict } from "./lib/i18n";
+import type {
+  AppSettings,
+  CleanerScanResult,
+  HistoryEntry,
+  NavTab,
+  RestorePointInfo,
+  SmartScanSummary,
+  SystemOverview,
+} from "./lib/types";
+import { CleanerView } from "./views/CleanerView";
+import { DashboardView } from "./views/DashboardView";
+import { DriversView } from "./views/DriversView";
+import { OptimizerView } from "./views/OptimizerView";
+import { RollbackView } from "./views/RollbackView";
+import { SecurityView } from "./views/SecurityView";
+import { SettingsView } from "./views/SettingsView";
+import { StorageView } from "./views/StorageView";
+
+const TAB_ORDER: NavTab[] = [
+  "dashboard",
+  "cleaner",
+  "storage",
+  "optimizer",
+  "drivers",
+  "security",
+  "rollback",
+  "settings",
+];
+
+function AppShell() {
+  const [activeTab, setActiveTab] = useState<NavTab>("dashboard");
+  const [visitedTabs, setVisitedTabs] = useState<Set<NavTab>>(
+    () => new Set<NavTab>(["dashboard"])
+  );
+  const [settings, setSettings] = useState<AppSettings>({
+    language: "hu",
+    theme: "light",
+    autoRestorePoint: false,
+    whitelistPaths: [],
+    hasVirustotalApiKey: false,
+  });
+  const [overview, setOverview] = useState<SystemOverview | null>(null);
+  const [overviewLoaded, setOverviewLoaded] = useState(false);
+  const [smartScan, setSmartScan] = useState<SmartScanSummary | null>(null);
+  const [cleanerScan, setCleanerScan] = useState<CleanerScanResult | null>(null);
+  const [history, setHistory] = useState<HistoryEntry[]>([]);
+  const [restorePoints, setRestorePoints] = useState<RestorePointInfo[]>([]);
+  const [scanningSmart, setScanningSmart] = useState(false);
+  const { pushToast } = useToast();
+
+  const dict = getDict(settings.language);
+
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", settings.theme);
+    document.documentElement.lang = settings.language;
+  }, [settings.theme, settings.language]);
+
+  const navigate = useCallback((tab: NavTab) => {
+    setActiveTab(tab);
+    setVisitedTabs((prev) => {
+      if (prev.has(tab)) return prev;
+      const next = new Set(prev);
+      next.add(tab);
+      return next;
+    });
+  }, []);
+
+  // Keyboard shortcuts: Ctrl/Cmd + 1..8 switches modules
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+      const digit = Number(e.key);
+      if (digit >= 1 && digit <= TAB_ORDER.length) {
+        e.preventDefault();
+        navigate(TAB_ORDER[digit - 1]);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [navigate]);
+
+  const refreshRollback = useCallback(async () => {
+    try {
+      const [hist, rps] = await Promise.all([
+        api.getHistory(),
+        api.listRestorePoints(),
+      ]);
+      setHistory(hist);
+      setRestorePoints(rps);
+    } catch {
+      // Keep UI responsive when Restore Point query requires elevation
+    }
+  }, []);
+
+  const refreshOverview = useCallback(async () => {
+    try {
+      const ov = await api.getSystemOverview();
+      setOverview(ov);
+    } catch {
+      // Ignore transient telemetry errors
+    } finally {
+      setOverviewLoaded(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    api.getSettings().then((s) => setSettings(s));
+    refreshOverview();
+    refreshRollback();
+    const timer = window.setInterval(refreshOverview, 2500);
+    return () => window.clearInterval(timer);
+  }, [refreshOverview, refreshRollback]);
+
+  const refreshSettings = useCallback(async () => {
+    try {
+      const s = await api.getSettings();
+      setSettings(s);
+    } catch {
+      // Keep current settings state on transient errors
+    }
+  }, []);
+
+  const handleSaveSettings = async (next: AppSettings) => {
+    setSettings(next);
+    await api.saveSettings(next);
+  };
+
+  const handleToggleLang = async () => {
+    const nextLang = settings.language === "hu" ? "en" : "hu";
+    await handleSaveSettings({ ...settings, language: nextLang });
+  };
+
+  const handleToggleTheme = async () => {
+    const nextTheme = settings.theme === "dark" ? "light" : "dark";
+    await handleSaveSettings({ ...settings, theme: nextTheme });
+  };
+
+  const handleSmartScan = async () => {
+    setScanningSmart(true);
+    try {
+      const summary = await api.runSmartScan();
+      setSmartScan(summary);
+      setCleanerScan(summary.cleanerScan);
+      await refreshRollback();
+      pushToast({
+        title: `${dict.smartScanDone}: ${summary.healthScore}/100`,
+        tone: summary.healthScore >= 65 ? "success" : "info",
+      });
+    } catch (e) {
+      pushToast({
+        title: String(e),
+        tone: "error",
+      });
+    } finally {
+      setScanningSmart(false);
+    }
+  };
+
+  const paneClass = (tab: NavTab) =>
+    activeTab === tab ? "ws-view-enter h-full" : "hidden";
+  const canRunAdmin =
+    (overview?.isElevated ?? false) || (overview?.helperAvailable ?? false);
+
+  return (
+    <div className="relative z-10 flex h-[100dvh] w-full gap-3.5 overflow-hidden p-3.5 lg:gap-4 lg:p-4">
+      <a href="#main-content" className="skip-link">
+        {dict.skipToContent}
+      </a>
+
+      <Sidebar
+        activeTab={activeTab}
+        onSelect={navigate}
+        lang={settings.language}
+        onToggleLang={handleToggleLang}
+        theme={settings.theme}
+        onToggleTheme={handleToggleTheme}
+        isMockMode={overview?.isMockMode ?? false}
+        appVersion={overview?.appVersion ?? "0.1.0"}
+        overviewLoaded={overviewLoaded}
+        dict={dict}
+      />
+
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="h-full min-w-0 flex-1 overflow-y-auto px-2 py-2 pr-3 focus:outline-none"
+      >
+        <div className={paneClass("dashboard")}>
+          <DashboardView
+            overview={overview}
+            smartScan={smartScan}
+            scanning={scanningSmart}
+            onSmartScan={handleSmartScan}
+            history={history}
+            onNavigate={navigate}
+            lang={settings.language}
+            dict={dict}
+          />
+        </div>
+
+        {visitedTabs.has("cleaner") && (
+          <div className={paneClass("cleaner")}>
+            <CleanerView
+              scanResult={cleanerScan}
+              onScanUpdate={setCleanerScan}
+              onCleaned={refreshRollback}
+              isMockMode={overview?.isMockMode ?? false}
+              lang={settings.language}
+              dict={dict}
+            />
+          </div>
+        )}
+
+        {visitedTabs.has("storage") && (
+          <div className={paneClass("storage")}>
+            <StorageView onFilesDeleted={refreshRollback} dict={dict} />
+          </div>
+        )}
+
+        {visitedTabs.has("optimizer") && (
+          <div className={paneClass("optimizer")}>
+            <OptimizerView
+              isElevated={canRunAdmin}
+              onChanged={refreshRollback}
+              lang={settings.language}
+              dict={dict}
+            />
+          </div>
+        )}
+
+        {visitedTabs.has("drivers") && (
+          <div className={paneClass("drivers")}>
+            <DriversView
+              isElevated={canRunAdmin}
+              onChanged={refreshRollback}
+              lang={settings.language}
+              dict={dict}
+            />
+          </div>
+        )}
+
+        {visitedTabs.has("security") && (
+          <div className={paneClass("security")}>
+            <SecurityView
+              onChanged={refreshRollback}
+              lang={settings.language}
+              dict={dict}
+            />
+          </div>
+        )}
+
+        {visitedTabs.has("rollback") && (
+          <div className={paneClass("rollback")}>
+            <RollbackView
+              restorePoints={restorePoints}
+              history={history}
+              isElevated={canRunAdmin}
+              onRefresh={refreshRollback}
+              lang={settings.language}
+              dict={dict}
+            />
+          </div>
+        )}
+
+        {visitedTabs.has("settings") && (
+          <div className={paneClass("settings")}>
+            <SettingsView
+              settings={settings}
+              appVersion={overview?.appVersion ?? "0.1.0"}
+              onSave={handleSaveSettings}
+              onRefreshSettings={refreshSettings}
+              dict={dict}
+            />
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}
+
+export function App() {
+  return (
+    <ToastProvider>
+      <AppShell />
+    </ToastProvider>
+  );
+}
+
+export default App;
