@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
-use ws_types::{DnsPreset, DriverRepairAction, ServiceProfile, ServiceStartType};
+use ws_types::{
+    DnsPreset, DriverRepairAction, ServiceProfile, ServiceStartType, SystemRepairAction,
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase")]
@@ -59,6 +61,17 @@ pub enum HelperRequest {
     },
     DeleteQuarantineEntry {
         entry_id: String,
+    },
+    UninstallProgram {
+        program_id: String,
+        quiet: bool,
+    },
+    DeleteLeftoverPaths {
+        paths: Vec<String>,
+        whitelist: Vec<String>,
+    },
+    RunSystemRepair {
+        action: SystemRepairAction,
     },
 }
 

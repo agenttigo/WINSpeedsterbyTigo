@@ -93,15 +93,13 @@ export function LoadingActivityBar({
             />
           </span>
 
-          {/* Screen readers announce ONLY operation title + real stage/detail changes */}
-          <div
-            role="status"
-            aria-live="polite"
-            aria-atomic="true"
-            className="min-w-0 flex-1"
-          >
+          {/* Screen readers announce ONLY operation stage title changes (never rapid detail ticks) */}
+          <div className="min-w-0 flex-1">
             <div
               id={labelId}
+              role="status"
+              aria-live="polite"
+              aria-atomic="true"
               className={`${
                 variant === "compact" ? "text-[12.5px]" : "text-[13.5px]"
               } font-semibold leading-snug text-[var(--ws-ink)]`}

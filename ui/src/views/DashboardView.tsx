@@ -15,6 +15,7 @@ import {
 import { HealthRing } from "../components/HealthRing";
 import { LoadingActivityBar, PageHeader } from "../components/ui/Primitives";
 import { formatBytes, formatDateTime, formatDuration } from "../lib/format";
+import { useProgressEvent } from "../lib/useProgressEvent";
 import type { Dict } from "../lib/i18n";
 import type {
   HistoryEntry,
@@ -47,6 +48,7 @@ export function DashboardView({
 }: DashboardViewProps) {
   const cpuPct = overview ? Math.round(overview.cpuUsagePercent) : 0;
   const memPct = overview ? Math.round(overview.memoryUsagePercent) : 0;
+  const scanProgress = useProgressEvent("smart_scan", scanning);
 
   const quickActions: { id: NavTab; title: string; sub: string; icon: typeof Broom }[] = [
     { id: "cleaner", title: dict.navCleaner, sub: dict.qaCleanerSub, icon: Broom },
@@ -98,7 +100,16 @@ export function DashboardView({
               <LoadingActivityBar
                 variant="compact"
                 tone="crimson"
-                title={dict.progressSmartScan}
+                title={
+                  scanProgress
+                    ? lang === "hu"
+                      ? scanProgress.stageHu
+                      : scanProgress.stageEn
+                    : dict.progressSmartScan
+                }
+                detail={scanProgress?.detail ?? undefined}
+                current={scanProgress?.current ?? undefined}
+                total={scanProgress?.total ?? undefined}
                 longWaitHint={dict.progressSmartScanHint}
               />
             )}
@@ -167,7 +178,7 @@ export function DashboardView({
                   </div>
                 </div>
 
-                <div className="space-y-2" role="status" aria-live="polite">
+                <div className="space-y-2">
                   {smartScan.recommendations.map((rec) => {
                     const Icon =
                       rec.severity === "warning"

@@ -2,9 +2,9 @@
 
 WINSpeedster is a lightweight Windows maintenance utility built with Rust, Tauri v2, React 19, TypeScript, and Tailwind CSS. Closing the app leaves zero background processes running.
 
-## Implemented (Phases 1-4)
+## Implemented (v0.4.0)
 
-- **Overview & Smart Scan:** Live CPU, memory, and drive usage alongside a transparent health score tied to disk pressure, cache size, memory usage, restore points, high-impact startup apps, driver error codes, and security audit warnings.
+- **Overview & Smart Scan:** Live CPU, memory, and drive usage alongside a transparent health score tied to disk pressure, cache size, memory usage, restore points, high-impact startup apps, driver error codes, and security audit warnings, with real-time `ws://progress` stage updates.
 - **Deep Cleaner:** 15 JSON-defined rules covering Windows temporary files, thumbnails, DirectX shaders, crash dumps, error reports, Recycle Bin, browser caches (cache only, never passwords or cookies), and dev/gaming caches. Includes OS protection guards and a custom whitelist.
 - **Storage Map & Duplicates:** Parallel folder analysis (top folders, extensions, top 50 largest files) and a 3-stage duplicate finder (size -> partial SHA-256 -> full SHA-256).
 - **Optimizer & Debloater:**
@@ -13,7 +13,8 @@ WINSpeedster is a lightweight Windows maintenance utility built with Rust, Tauri
   - Default / Recommended / Gaming profiles for 8 non-critical Windows services. Core security and networking services (such as Defender, DHCP, DNS, and AudioSrv) stay locked.
   - DNS preset switcher (DHCP, Cloudflare, Quad9, Google) with DNS cache flush.
   - UWP/AppX Debloater blocking removal of protected OS packages.
-  - Built-in `winget` app updater (single app or Update All).
+  - Deep Uninstaller for Win32 programs (`HKLM64`, `HKLM32`, `HKCU`) with shell-free official uninstaller execution and safe leftover folder scanning (`%APPDATA%`, `%LOCALAPPDATA%`, `%PROGRAMDATA%`, nested vendor subfolders, and install directory).
+  - Built-in `winget` app updater (single app, Update All, and interactive Installer fallback).
 - **Driver Manager:**
   - PnP hardware inventory with Hardware IDs, INF names, version age, WHQL signing status, and Device Manager error codes.
   - Microsoft Windows Update Agent (WUA) COM API lookup and installation for WHQL drivers, plus official vendor links (NVIDIA, AMD, Intel, Realtek).
@@ -23,7 +24,8 @@ WINSpeedster is a lightweight Windows maintenance utility built with Rust, Tauri
   - Defender status and exclusions audit, plus checks for modified `hosts` entries, active WinINET proxies, Defender exclusions, and Temp-based startup entries.
   - Opt-in SHA-256 hash lookup using VirusTotal v3 (with optional API key) or public MalwareBazaar. Files are never uploaded automatically.
   - Reversible XOR-neutralized quarantine (`.qbin`) with streaming 64 KB I/O, SHA-256 restore verification, and OS/whitelist protection guards.
-- **Safety & Rollback:** Action history log with 1-click Undo for startup, tweak, service, and DNS changes, plus System Restore Point management (PowerShell on Windows, simulated locally on macOS).
+- **Windows System Repair:** Built-in `sfc /scannow` (UTF-16LE console decoding), `DISM /Online /Cleanup-Image /RestoreHealth`, network stack reset (`netsh winsock` + `int ip reset` + `flushdns`), and SSD-filtered `Optimize-Volume -ReTrim` routed through `ws-helper.exe` with a 20-minute timeout.
+- **Safety, Rollback & In-App Updater:** Action history log with 1-click Undo for startup, tweak, service, and DNS changes, System Restore Point management (Admin-ACL read cache plus explicit UAC refresh), and an in-app GitHub Releases updater in Settings with strict HTTPS checks and mandatory `SHA256SUMS.txt` verification.
 - **Bilingual UI:** Hungarian (`HU`) and English (`EN`) with a light Liquid Glass theme (white/black/red) and dark mode toggle.
 
 ## Security Hardening

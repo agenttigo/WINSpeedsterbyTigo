@@ -6,6 +6,7 @@ export type NavTab =
   | "cleaner"
   | "storage"
   | "rollback"
+  | "repair"
   | "settings"
   | "optimizer"
   | "drivers"
@@ -494,4 +495,76 @@ export interface QuarantineEntry {
   sizeBytes: number;
   reason: string;
   quarantinedAt: string;
+}
+
+// --- Phase 5 (v0.4.0): Real-Time Progress, In-App Updater, Deep Uninstaller & System Repair ---
+
+export interface ProgressEvent {
+  op: string;
+  stageHu: string;
+  stageEn: string;
+  detail?: string | null;
+  detailHu?: string | null;
+  detailEn?: string | null;
+  current?: number | null;
+  total?: number | null;
+}
+
+export interface AppUpdateInfo {
+  currentVersion: string;
+  latestVersion: string;
+  updateAvailable: boolean;
+  releaseUrl: string;
+  installerName?: string | null;
+  installerUrl?: string | null;
+  checksumsUrl?: string | null;
+  releaseNotes: string;
+  publishedAt?: string | null;
+  isMock: boolean;
+}
+
+export interface DownloadedUpdateInfo {
+  version: string;
+  installerPath: string;
+  sha256: string;
+  verifiedChecksum: boolean;
+  launched: boolean;
+}
+
+export type ProgramScope = "machine" | "user";
+
+export interface InstalledProgram {
+  id: string;
+  displayName: string;
+  publisher: string;
+  version: string;
+  installDate: string;
+  estimatedSizeKb: number;
+  installLocation?: string | null;
+  scope: ProgramScope;
+  hasQuietUninstall: boolean;
+  requiresAdmin: boolean;
+}
+
+export interface LeftoverItem {
+  path: string;
+  name: string;
+  sizeBytes: number;
+  fileCount: number;
+  locationKind: string;
+}
+
+export type SystemRepairAction =
+  | "sfcScannow"
+  | "dismRestoreHealth"
+  | "networkReset"
+  | "ssdTrim";
+
+export interface SystemRepairResult {
+  action: SystemRepairAction;
+  success: boolean;
+  rebootRequired: boolean;
+  output: string;
+  durationMs: number;
+  completedAt: string;
 }

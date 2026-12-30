@@ -53,8 +53,10 @@ fn lexical_normalize(input: &str) -> Option<String> {
         return None;
     };
 
-    let mut stack: Vec<&str> = Vec::new();
+    let mut stack: Vec<String> = Vec::new();
     for part in rest.split('/') {
+        // Strip trailing ASCII dots/spaces that Win32 silently ignores (e.g., "Local." -> "Local")
+        let clean = part.trim_end_matches(['.', ' ']);
         if part.is_empty() || part == "." {
             continue;
         }
@@ -64,10 +66,13 @@ fn lexical_normalize(input: &str) -> Option<String> {
             }
             continue;
         }
-        stack.push(part);
+        if clean.is_empty() {
+            return None;
+        }
+        stack.push(clean.to_lowercase());
     }
 
-    let joined = stack.join("/").to_lowercase();
+    let joined = stack.join("/");
     if root_prefix.is_empty() {
         if joined.is_empty() {
             Some("/".to_string())
@@ -157,13 +162,16 @@ fn is_norm_protected(norm: &str, whitelist_norms: &[String]) -> bool {
         return true;
     }
 
-    // Hard-coded critical Windows directories
+    // Hard-coded critical Windows directories (including WINSpeedster's own Admin-ACL vaults)
     let forbidden_windows_prefixes = [
         "/program files",
         "/program files (x86)",
         "/progra~1",
         "/progra~2",
+        "/programdata/winspeedster",
         "/programdata/microsoft/windows defender",
+        "/programdata/microsoft/crypto",
+        "/programdata/package cache",
         "/recovery",
         "/boot",
         "/efi",
@@ -190,8 +198,14 @@ fn is_norm_protected(norm: &str, whitelist_norms: &[String]) -> bool {
         }
     }
 
-    // Sensitive user directories on any OS
-    let sensitive_markers = ["/.ssh", "/.gnupg", "/.aws"];
+    // Sensitive user directories on any OS (including Windows DPAPI/credential vaults)
+    let sensitive_markers = [
+        "/.ssh",
+        "/.gnupg",
+        "/.aws",
+        "/appdata/roaming/microsoft/protect",
+        "/appdata/roaming/microsoft/credentials",
+    ];
     for marker in sensitive_markers {
         if path_without_drive.ends_with(marker)
             || path_without_drive.contains(&format!("{marker}/"))

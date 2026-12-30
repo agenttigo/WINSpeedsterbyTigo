@@ -2,6 +2,28 @@
 
 All notable changes to WINSpeedster by Tigo are listed here.
 
+## [0.4.0] - 2026-12-30
+
+### Added
+
+- Added real-time Rust-to-UI progress events (`ws://progress`) for Smart Scan (6 stages), Deep Cleaner scan/execution (per rule), Storage Map (per subfolder), Duplicate Finder (3 stages), and Driver updates.
+- Added an in-app GitHub Releases update checker in Settings with strict HTTPS host filtering, redirect validation, `SHA256SUMS.txt` verification before launch, and an explicit confirmation dialog.
+- Added a Deep Uninstaller tab inside Optimizer to list Win32 installed programs (HKLM64, HKLM32, HKCU), launch official uninstallers safely without invoking a shell, and scan/clean matching leftover folders in `%APPDATA%`, `%LOCALAPPDATA%`, `%PROGRAMDATA%`, and the install directory.
+- Added a Windows System Repair view running `sfc /scannow`, `DISM /Online /Cleanup-Image /RestoreHealth`, network stack reset (`netsh winsock` + `int ip reset` + `ipconfig /flushdns`), and SSD `Optimize-Volume -ReTrim` through `ws-helper.exe` with UTF-16LE console decoding and a 20-minute helper timeout.
+
+### Security & Accessibility
+
+- Resolved System32 paths via OS-kernel `GetSystemDirectoryW` instead of trusting the `SystemRoot` environment variable.
+- Hardened `ws-helper.exe` IPC (private per-user cache directory, `FILE_SHARE_READ` request lock during the UAC prompt, parent/filename validation) and added boundary checks for driver/quarantine IDs, `hkcu:` rejection in `UninstallProgram` and `SetStartupEnabled`, non-admin tweak rejection, and `%PROGRAMDATA%` confinement with ancestor junction checks for leftover deletion.
+- Protected `%PROGRAMDATA%\WINSpeedster\`, `Microsoft\Crypto`, `Package Cache`, and DPAPI `Protect`/`Credentials` folders, and normalized Win32 trailing dots/spaces.
+- Hardened the in-app updater with downgrade/draft/prerelease/tag checks, dot-segment URL rejection, `FILE_SHARE_READ` staging lock, and a 180-second download deadline.
+- Hardened the Deep Uninstaller with canonicalized LOLBin/8.3/UNC/relative path blocking, detached `Stdio::null()` execution, and nested vendor-subfolder leftover detection.
+- Added `tablist`/`tabpanel` ARIA linkage, `aria-busy` attributes on Optimizer action buttons, `CopyButton` fallback for release links, localized toast close labels, `RepairView` status-only `aria-live` announcements, and `5`-tab single-row layout in Optimizer.
+
+### Changed
+
+- Updated `LICENSE` copyright attribution to `agenttigo`.
+
 ## [0.3.0] - 2026-12-30
 
 ### Fixed

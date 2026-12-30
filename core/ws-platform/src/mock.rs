@@ -12,9 +12,9 @@ use walkdir::WalkDir;
 use ws_types::{
     AppxCategory, AppxPackageItem, DefenderStatus, DnsPreset, DriverClass, DriverHealthStatus,
     DriverInstallResult, DriverItem, DriverRepairAction, DriverUpdateItem, DriverUpdateSource,
-    PersistenceAuditItem, PersistenceAuditResult, RestorePointInfo, ServiceStartType,
-    StartupImpact, StartupItem, StartupSource, SystemOverview, ThreatFinding, ThreatSeverity,
-    WingetUpgradeItem,
+    InstalledProgram, PersistenceAuditItem, PersistenceAuditResult, ProgramScope, RestorePointInfo,
+    ServiceStartType, StartupImpact, StartupItem, StartupSource, SystemOverview,
+    SystemRepairAction, SystemRepairResult, ThreatFinding, ThreatSeverity, WingetUpgradeItem,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -254,6 +254,8 @@ struct MockOptimizerState {
     dns_preset: DnsPreset,
     appx_packages: Vec<AppxPackageItem>,
     winget_upgrades: Vec<WingetUpgradeItem>,
+    #[serde(default)]
+    installed_programs: Vec<InstalledProgram>,
 }
 
 impl MockOptimizerState {
@@ -540,6 +542,57 @@ impl MockOptimizerState {
             },
         ];
 
+        let installed_programs = vec![
+            InstalledProgram {
+                id: "hklm64:7-Zip".into(),
+                display_name: "7-Zip 24.09 (x64)".into(),
+                publisher: "Igor Pavlov".into(),
+                version: "24.09".into(),
+                install_date: "20261110".into(),
+                estimated_size_kb: 5_800,
+                install_location: None,
+                scope: ProgramScope::Machine,
+                has_quiet_uninstall: true,
+                requires_admin: true,
+            },
+            InstalledProgram {
+                id: "hklm64:PDF24Creator".into(),
+                display_name: "PDF24 Creator".into(),
+                publisher: "geek software GmbH".into(),
+                version: "11.35.0".into(),
+                install_date: "20261002".into(),
+                estimated_size_kb: 412_000,
+                install_location: None,
+                scope: ProgramScope::Machine,
+                has_quiet_uninstall: true,
+                requires_admin: true,
+            },
+            InstalledProgram {
+                id: "hkcu:Discord".into(),
+                display_name: "Discord".into(),
+                publisher: "Discord Inc.".into(),
+                version: "1.0.9175".into(),
+                install_date: "20260918".into(),
+                estimated_size_kb: 248_000,
+                install_location: None,
+                scope: ProgramScope::User,
+                has_quiet_uninstall: true,
+                requires_admin: false,
+            },
+            InstalledProgram {
+                id: "hklm64:VLC".into(),
+                display_name: "VLC media player".into(),
+                publisher: "VideoLAN".into(),
+                version: "3.0.20".into(),
+                install_date: "20260825".into(),
+                estimated_size_kb: 145_000,
+                install_location: None,
+                scope: ProgramScope::Machine,
+                has_quiet_uninstall: true,
+                requires_admin: true,
+            },
+        ];
+
         Self {
             startup_items,
             tweaks,
@@ -547,6 +600,7 @@ impl MockOptimizerState {
             dns_preset: DnsPreset::Dhcp,
             appx_packages,
             winget_upgrades,
+            installed_programs,
         }
     }
 }
@@ -746,6 +800,10 @@ impl MockWindowsProvider {
             b"# Harmless test script\n# WINSPEEDSTER-SAFE-TEST-SIGNATURE-V1\n",
         )
         .map_err(|e| e.to_string())?;
+
+        // Seed dummy leftover folders for Deep Uninstaller demo
+        let _ = Self::write_dummy_file(&roaming.join("Discord/Cache/data_0"), 420_000, 141);
+        let _ = Self::write_dummy_file(&local.join("PDF24/temp/job_01.tmp"), 310_000, 142);
 
         Ok(())
     }
@@ -1185,6 +1243,56 @@ impl SystemProvider for MockWindowsProvider {
             ],
             checked_areas: 4,
             audited_at: Utc::now().to_rfc3339(),
+        })
+    }
+
+    fn list_installed_programs(&self) -> Result<Vec<InstalledProgram>, String> {
+        let mut state = self.load_optimizer_state();
+        if state.installed_programs.is_empty() {
+            state.installed_programs = MockOptimizerState::default_seeded().installed_programs;
+            let _ = self.save_optimizer_state(&state);
+        }
+        Ok(state.installed_programs)
+    }
+
+    fn uninstall_program(&self, program_id: &str, quiet: bool) -> Result<String, String> {
+        let mut state = self.load_optimizer_state();
+        let before = state.installed_programs.len();
+        state.installed_programs.retain(|p| p.id != program_id);
+        if state.installed_programs.len() == before {
+            return Err(format!("Program not found: {program_id}"));
+        }
+        self.save_optimizer_state(&state)?;
+        let mode = if quiet { "silent" } else { "interactive" };
+        Ok(format!("Simulated {mode} uninstall completed for {program_id}."))
+    }
+
+    fn run_system_repair(&self, action: SystemRepairAction) -> Result<SystemRepairResult, String> {
+        let (reboot_required, output) = match action {
+            SystemRepairAction::SfcScannow => (
+                false,
+                "Simulated sfc /scannow\nBeginning system scan. This process will take some time.\nVerification 100% complete.\nWindows Resource Protection did not find any integrity violations.".to_string(),
+            ),
+            SystemRepairAction::DismRestoreHealth => (
+                false,
+                "Simulated DISM /Online /Cleanup-Image /RestoreHealth\nDeployment Image Servicing and Management tool\n[==========================100.0%==========================]\nThe restore operation completed successfully.".to_string(),
+            ),
+            SystemRepairAction::NetworkReset => (
+                true,
+                "Simulated network reset\n=== netsh winsock reset ===\nSuccessfully reset the Winsock Catalog.\n\n=== netsh int ip reset ===\nResetting OK!\n\n=== ipconfig /flushdns ===\nSuccessfully flushed the DNS Resolver Cache.".to_string(),
+            ),
+            SystemRepairAction::SsdTrim => (
+                false,
+                "Simulated Optimize-Volume -ReTrim\nC: Trim completed cleanly on 512 GB NVMe SSD.".to_string(),
+            ),
+        };
+        Ok(SystemRepairResult {
+            action,
+            success: true,
+            reboot_required,
+            output,
+            duration_ms: 42,
+            completed_at: Utc::now().to_rfc3339(),
         })
     }
 }

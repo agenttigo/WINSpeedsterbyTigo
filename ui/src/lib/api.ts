@@ -2,12 +2,14 @@ import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import type {
   AppSettings,
+  AppUpdateInfo,
   AppxPackageItem,
   CleanExecutionResult,
   CleanerRule,
   CleanerScanResult,
   DefenderStatus,
   DnsPreset,
+  DownloadedUpdateInfo,
   DriverBackupInfo,
   DriverInstallResult,
   DriverInventorySummary,
@@ -16,6 +18,8 @@ import type {
   DuplicateScanResult,
   HashLookupResult,
   HistoryEntry,
+  InstalledProgram,
+  LeftoverItem,
   PersistenceAuditResult,
   QuarantineEntry,
   RestorePointInfo,
@@ -28,6 +32,8 @@ import type {
   StartupItem,
   StorageAnalysisResult,
   SystemOverview,
+  SystemRepairAction,
+  SystemRepairResult,
   TweakItem,
   WingetUpgradeItem,
   WingetUpgradeResult,
@@ -66,7 +72,7 @@ const mockOverview: SystemOverview = {
   helperAvailable: true,
   isMockMode: true,
   platformLabel: "Browser UI Preview",
-  appVersion: "0.3.0",
+  appVersion: "0.4.0",
 };
 
 const mockCleanerScan: CleanerScanResult = {
@@ -595,5 +601,114 @@ export const api = {
   async deleteQuarantineEntry(entryId: string): Promise<void> {
     if (!isTauri) return;
     return invoke<void>("delete_quarantine_entry", { entryId });
+  },
+
+  // --- Phase 5 (v0.4.0): Deep Uninstaller, System Repair & In-App Updater ---
+
+  async listInstalledPrograms(): Promise<InstalledProgram[]> {
+    if (!isTauri) {
+      return [
+        {
+          id: "hklm64:7-Zip",
+          displayName: "7-Zip 24.09 (x64)",
+          publisher: "Igor Pavlov",
+          version: "24.09",
+          installDate: "20261110",
+          estimatedSizeKb: 5800,
+          installLocation: null,
+          scope: "machine",
+          hasQuietUninstall: true,
+          requiresAdmin: true,
+        },
+        {
+          id: "hkcu:Discord",
+          displayName: "Discord",
+          publisher: "Discord Inc.",
+          version: "1.0.9175",
+          installDate: "20260918",
+          estimatedSizeKb: 248000,
+          installLocation: null,
+          scope: "user",
+          hasQuietUninstall: true,
+          requiresAdmin: false,
+        },
+      ];
+    }
+    return invoke<InstalledProgram[]>("list_installed_programs");
+  },
+
+  async uninstallProgram(programId: string, quiet = false): Promise<string> {
+    if (!isTauri) return `Preview uninstall for ${programId}`;
+    return invoke<string>("uninstall_program", { programId, quiet });
+  },
+
+  async scanProgramLeftovers(
+    displayName: string,
+    publisher: string,
+    installLocation?: string | null
+  ): Promise<LeftoverItem[]> {
+    if (!isTauri) return [];
+    return invoke<LeftoverItem[]>("scan_program_leftovers", {
+      displayName,
+      publisher,
+      installLocation: installLocation ?? null,
+    });
+  },
+
+  async removeProgramLeftovers(paths: string[]): Promise<CleanExecutionResult> {
+    if (!isTauri) {
+      return {
+        deletedFiles: paths.length,
+        freedBytes: 0,
+        skippedFiles: 0,
+        errors: [],
+        outcomes: [],
+        durationMs: 10,
+        completedAt: new Date().toISOString(),
+      };
+    }
+    return invoke<CleanExecutionResult>("remove_program_leftovers", { paths });
+  },
+
+  async runSystemRepair(action: SystemRepairAction): Promise<SystemRepairResult> {
+    if (!isTauri) {
+      return {
+        action,
+        success: true,
+        rebootRequired: action === "networkReset",
+        output: `Preview mode: simulated ${action} completed.`,
+        durationMs: 25,
+        completedAt: new Date().toISOString(),
+      };
+    }
+    return invoke<SystemRepairResult>("run_system_repair", { action });
+  },
+
+  async checkAppUpdate(): Promise<AppUpdateInfo> {
+    if (!isTauri) {
+      return {
+        currentVersion: "0.4.0",
+        latestVersion: "0.4.0",
+        updateAvailable: false,
+        releaseUrl: "https://github.com/agenttigo/WINSpeedsterbyTigo/releases",
+        installerName: null,
+        installerUrl: null,
+        checksumsUrl: null,
+        releaseNotes: "Browser UI preview mode.",
+        publishedAt: null,
+        isMock: true,
+      };
+    }
+    return invoke<AppUpdateInfo>("check_app_update");
+  },
+
+  async downloadAndLaunchUpdate(
+    expectedVersion: string,
+    launch = true
+  ): Promise<DownloadedUpdateInfo> {
+    return invoke<DownloadedUpdateInfo>("download_and_launch_update", {
+      expectedVersion,
+      launch,
+    });
   },
 };

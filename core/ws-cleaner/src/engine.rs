@@ -5,6 +5,7 @@ use rayon::prelude::*;
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Instant, UNIX_EPOCH};
 use walkdir::WalkDir;
 use ws_platform::SystemProvider;
@@ -257,10 +258,29 @@ pub fn scan_rules(
     rules: &[CleanerRule],
     whitelist: &[String],
 ) -> CleanerScanResult {
+    scan_rules_with_progress(provider, rules, whitelist, |_, _, _, _| {})
+}
+
+pub fn scan_rules_with_progress<F>(
+    provider: &dyn SystemProvider,
+    rules: &[CleanerRule],
+    whitelist: &[String],
+    on_progress: F,
+) -> CleanerScanResult
+where
+    F: Fn(u64, u64, &str, &str) + Sync,
+{
     let start = Instant::now();
+    let total = rules.len() as u64;
+    let done = AtomicUsize::new(0);
     let items: Vec<CleanerScanItem> = rules
         .par_iter()
-        .map(|rule| scan_single_rule(provider, rule, whitelist))
+        .map(|rule| {
+            let item = scan_single_rule(provider, rule, whitelist);
+            let current = (done.fetch_add(1, Ordering::Relaxed) + 1) as u64;
+            on_progress(current, total, &rule.name_hu, &rule.name_en);
+            item
+        })
         .collect();
 
     let total_bytes = items.iter().map(|i| i.total_bytes).sum();
@@ -281,9 +301,28 @@ pub fn clean_rules(
     selected_ids: &[String],
     whitelist: &[String],
 ) -> CleanExecutionResult {
+    clean_rules_with_progress(provider, rules, selected_ids, whitelist, |_, _, _, _| {})
+}
+
+pub fn clean_rules_with_progress<F>(
+    provider: &dyn SystemProvider,
+    rules: &[CleanerRule],
+    selected_ids: &[String],
+    whitelist: &[String],
+    on_progress: F,
+) -> CleanExecutionResult
+where
+    F: Fn(u64, u64, &str, &str),
+{
     let start = Instant::now();
     let selected: HashSet<&str> = selected_ids.iter().map(|s| s.as_str()).collect();
     let elevated = provider.is_elevated();
+
+    let active_rules: Vec<&CleanerRule> = rules
+        .iter()
+        .filter(|r| selected.contains(r.id.as_str()) && (!r.requires_admin || elevated))
+        .collect();
+    let active_total = active_rules.len() as u64;
 
     let mut total_deleted = 0u64;
     let mut total_freed = 0u64;
@@ -291,13 +330,8 @@ pub fn clean_rules(
     let mut errors = Vec::new();
     let mut outcomes = Vec::new();
 
-    for rule in rules {
-        if !selected.contains(rule.id.as_str()) {
-            continue;
-        }
-        if rule.requires_admin && !elevated {
-            continue;
-        }
+    for (idx, rule) in active_rules.into_iter().enumerate() {
+        on_progress((idx + 1) as u64, active_total, &rule.name_hu, &rule.name_en);
 
         if rule.is_recycle_bin {
             match provider.empty_recycle_bin() {
@@ -447,4 +481,199 @@ pub fn delete_specific_files(paths: &[String], whitelist: &[String]) -> CleanExe
         duration_ms: start.elapsed().as_millis() as u64,
         completed_at: Utc::now().to_rfc3339(),
     }
+}
+
+fn path_normal_depth(p: &Path) -> usize {
+    p.components()
+        .filter(|c| matches!(c, Component::Normal(_)))
+        .count()
+}
+
+fn is_broad_app_data_root(p: &Path) -> bool {
+    let norm = p.to_string_lossy().replace('\\', "/").to_lowercase();
+    let segs: Vec<&str> = norm
+        .split('/')
+        .map(|s| s.trim_end_matches(['.', ' ']))
+        .filter(|s| !s.is_empty())
+        .collect();
+    let normalized = format!("/{}", segs.join("/"));
+    normalized.ends_with("/appdata")
+        || normalized.ends_with("/appdata/local")
+        || normalized.ends_with("/appdata/roaming")
+        || normalized.ends_with("/appdata/locallow")
+        || normalized.ends_with("/programdata")
+        || normalized.ends_with("/programdata/winspeedster")
+        || normalized.ends_with("/program files")
+        || normalized.ends_with("/program files (x86)")
+        || normalized.ends_with("/users")
+}
+
+/// Returns `true` if `root` or any path component between `root` and `target` is a symlink/junction.
+pub fn has_reparse_ancestor_from(root: &Path, target: &Path) -> bool {
+    let Ok(rel) = target.strip_prefix(root) else {
+        return true;
+    };
+    let mut cur = root.to_path_buf();
+    if fs::symlink_metadata(&cur)
+        .map(|m| m.file_type().is_symlink())
+        .unwrap_or(true)
+    {
+        return true;
+    }
+    for comp in rel.components() {
+        cur.push(comp);
+        if fs::symlink_metadata(&cur)
+            .map(|m| m.file_type().is_symlink())
+            .unwrap_or(true)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Safely removes leftover application files or directories confined strictly under `allowed_roots`.
+/// Rejects symlinks, ancestor junctions, traversal, UNC paths, protected OS folders, whitelisted paths, and shallow roots.
+pub fn delete_leftover_paths_confined(
+    paths: &[String],
+    allowed_roots: Option<&[PathBuf]>,
+    whitelist: &[String],
+) -> CleanExecutionResult {
+    let start = Instant::now();
+    let mut deleted = 0u64;
+    let mut freed = 0u64;
+    let mut skipped = 0u64;
+    let mut errors = Vec::new();
+
+    for raw in paths {
+        if raw.contains('\0') || raw.starts_with(r"\\") || raw.starts_with("//") {
+            skipped += 1;
+            errors.push("Blocked invalid or network path.".to_string());
+            continue;
+        }
+        let p = Path::new(raw);
+        if !p.is_absolute()
+            || p.components()
+                .any(|c| matches!(c, Component::ParentDir))
+            || path_normal_depth(p) < 3
+            || is_broad_app_data_root(p)
+        {
+            skipped += 1;
+            errors.push(format!("Blocked unsafe or shallow leftover path: {raw}"));
+            continue;
+        }
+        if is_protected_path(p, whitelist) {
+            skipped += 1;
+            errors.push(format!("Blocked protected path: {raw}"));
+            continue;
+        }
+        if let Some(roots) = allowed_roots {
+            let inside_allowed = roots.iter().any(|r| {
+                if let (Ok(cr), Ok(cp)) = (fs::canonicalize(r), fs::canonicalize(p)) {
+                    cp != cr && cp.starts_with(&cr) && !has_reparse_ancestor_from(r, p)
+                } else {
+                    false
+                }
+            });
+            if !inside_allowed {
+                skipped += 1;
+                errors.push("Blocked leftover path outside allowed roots.".to_string());
+                continue;
+            }
+        }
+        let meta = match fs::symlink_metadata(p) {
+            Ok(m) => m,
+            Err(_) => {
+                skipped += 1;
+                continue;
+            }
+        };
+        if meta.file_type().is_symlink() {
+            skipped += 1;
+            errors.push("Blocked symlink leftover path.".to_string());
+            continue;
+        }
+
+        if meta.is_file() {
+            let size = meta.len();
+            match fs::remove_file(p) {
+                Ok(()) => {
+                    deleted += 1;
+                    freed += size;
+                }
+                Err(e) => {
+                    skipped += 1;
+                    errors.push(format!("{raw}: {e}"));
+                }
+            }
+            continue;
+        }
+
+        if meta.is_dir() {
+            let mut dirs_to_remove = Vec::new();
+            for entry in WalkDir::new(p)
+                .follow_links(false)
+                .follow_root_links(false)
+                .contents_first(true)
+                .max_depth(MAX_WALK_DEPTH)
+                .into_iter()
+                .take(MAX_WALK_ENTRIES)
+                .filter_map(Result::ok)
+            {
+                let ep = entry.path();
+                let em = match fs::symlink_metadata(ep) {
+                    Ok(m) => m,
+                    Err(_) => {
+                        skipped += 1;
+                        continue;
+                    }
+                };
+                if em.file_type().is_symlink() {
+                    skipped += 1;
+                    continue;
+                }
+                if is_protected_path(ep, whitelist) {
+                    skipped += 1;
+                    continue;
+                }
+                if em.is_file() {
+                    let size = em.len();
+                    match fs::remove_file(ep) {
+                        Ok(()) => {
+                            deleted += 1;
+                            freed += size;
+                        }
+                        Err(_) => {
+                            skipped += 1;
+                        }
+                    }
+                } else if em.is_dir() {
+                    dirs_to_remove.push(ep.to_path_buf());
+                }
+            }
+            for d in dirs_to_remove {
+                if fs::symlink_metadata(&d)
+                    .map(|m| m.is_dir() && !m.file_type().is_symlink())
+                    .unwrap_or(false)
+                {
+                    let _ = fs::remove_dir(d);
+                }
+            }
+        }
+    }
+
+    CleanExecutionResult {
+        deleted_files: deleted,
+        freed_bytes: freed,
+        skipped_files: skipped,
+        errors,
+        outcomes: Vec::new(),
+        duration_ms: start.elapsed().as_millis() as u64,
+        completed_at: Utc::now().to_rfc3339(),
+    }
+}
+
+/// Safely removes leftover application files or directories after strict validation.
+pub fn delete_leftover_paths(paths: &[String], whitelist: &[String]) -> CleanExecutionResult {
+    delete_leftover_paths_confined(paths, None, whitelist)
 }

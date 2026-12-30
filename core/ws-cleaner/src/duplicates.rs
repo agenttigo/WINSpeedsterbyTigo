@@ -84,6 +84,18 @@ pub fn find_duplicates(
     min_size_bytes: u64,
     whitelist: &[String],
 ) -> Result<DuplicateScanResult, String> {
+    find_duplicates_with_progress(root, min_size_bytes, whitelist, |_, _, _, _, _| {})
+}
+
+pub fn find_duplicates_with_progress<F>(
+    root: &Path,
+    min_size_bytes: u64,
+    whitelist: &[String],
+    on_progress: F,
+) -> Result<DuplicateScanResult, String>
+where
+    F: Fn(u64, u64, &str, &str, Option<String>),
+{
     let root_meta = std::fs::symlink_metadata(root)
         .map_err(|_| format!("Path does not exist: {}", root.display()))?;
     if root_meta.file_type().is_symlink() || !root_meta.is_dir() {
@@ -93,6 +105,13 @@ pub fn find_duplicates(
     let min_bytes = min_size_bytes.max(1);
 
     // Stage 1: Group by exact file size
+    on_progress(
+        1,
+        3,
+        "1/3: Fájlok feltérképezése és méret szerinti csoportosítás",
+        "1/3: Discovering files and grouping by exact size",
+        None,
+    );
     let mut by_size: HashMap<u64, Vec<PathBuf>> = HashMap::new();
     let mut scanned_files = 0u64;
 
@@ -126,6 +145,13 @@ pub fn find_duplicates(
         .collect();
 
     // Stage 2: Fast partial SHA-256 (head 4 KB + tail 4 KB)
+    on_progress(
+        2,
+        3,
+        "2/3: Gyors előszűrés (első és utolsó 4 KB hash)",
+        "2/3: Fast partial hash pre-filter (head and tail 4 KB)",
+        Some(format!("{} csoport / groups", size_candidates.len())),
+    );
     let partial_groups: Vec<(u64, Vec<PathBuf>)> = size_candidates
         .into_par_iter()
         .flat_map(|(size, paths)| {
@@ -143,6 +169,13 @@ pub fn find_duplicates(
         .collect();
 
     // Stage 3: Full SHA-256 verification
+    on_progress(
+        3,
+        3,
+        "3/3: Teljes SHA-256 ellenőrzés",
+        "3/3: Full SHA-256 verification",
+        Some(format!("{} jelölt csoport / candidates", partial_groups.len())),
+    );
     let mut groups: Vec<DuplicateGroup> = partial_groups
         .into_par_iter()
         .flat_map(|(size, paths)| {

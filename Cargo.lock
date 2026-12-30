@@ -4502,14 +4502,16 @@ dependencies = [
 
 [[package]]
 name = "winspeedster"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
+ "ureq",
  "ws-cleaner",
  "ws-drivers",
  "ws-helper",
@@ -4577,7 +4579,7 @@ dependencies = [
 
 [[package]]
 name = "ws-cleaner"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "glob",
@@ -4592,7 +4594,7 @@ dependencies = [
 
 [[package]]
 name = "ws-drivers"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "directories",
@@ -4605,8 +4607,9 @@ dependencies = [
 
 [[package]]
 name = "ws-helper"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
+ "directories",
  "serde",
  "serde_json",
  "uuid",
@@ -4621,15 +4624,17 @@ dependencies = [
 
 [[package]]
 name = "ws-optimizer"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
+ "walkdir",
+ "ws-cleaner",
  "ws-platform",
  "ws-types",
 ]
 
 [[package]]
 name = "ws-platform"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "directories",
@@ -4643,7 +4648,7 @@ dependencies = [
 
 [[package]]
 name = "ws-rollback"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "directories",
@@ -4656,7 +4661,7 @@ dependencies = [
 
 [[package]]
 name = "ws-security"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "directories",
@@ -4674,7 +4679,7 @@ dependencies = [
 
 [[package]]
 name = "ws-types"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde",
 ]

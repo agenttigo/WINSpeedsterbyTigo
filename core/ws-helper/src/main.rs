@@ -84,6 +84,19 @@ fn main() {
         std::process::exit(2);
     };
 
+    let valid_names = req_p.file_name() == Some(std::ffi::OsStr::new("request.json"))
+        && resp_p.file_name() == Some(std::ffi::OsStr::new("response.json"));
+    let same_real_parent = match (req_p.parent(), resp_p.parent()) {
+        (Some(rp), Some(sp)) if rp == sp => fs::symlink_metadata(rp)
+            .map(|m| m.is_dir() && !m.file_type().is_symlink())
+            .unwrap_or(false),
+        _ => false,
+    };
+    if !valid_names || !same_real_parent {
+        eprintln!("Invalid IPC request/response path layout.");
+        std::process::exit(2);
+    }
+
     let provider = ws_platform::create_provider();
 
     #[cfg(windows)]

@@ -6,3 +6,5 @@ edition.workspace = true
 [dependencies]
 ws-types.workspace = true
 ws-platform.workspace = true
+ws-cleaner.workspace = true
+walkdir.workspace = true

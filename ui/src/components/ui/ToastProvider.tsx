@@ -29,6 +29,7 @@ interface ToastRecord extends ToastOptions {
 
 interface ToastContextValue {
   pushToast: (opts: ToastOptions) => void;
+  setCloseLabel: (label: string) => void;
 }
 
 const ToastContext = createContext<ToastContextValue | null>(null);
@@ -36,12 +37,17 @@ const ToastContext = createContext<ToastContextValue | null>(null);
 export function useToast(): ToastContextValue {
   const ctx = useContext(ToastContext);
   if (!ctx) {
-    return { pushToast: () => {} };
+    return { pushToast: () => {}, setCloseLabel: () => {} };
   }
   return ctx;
 }
 
-export function ToastProvider({ children }: { children: ReactNode }) {
+export function ToastProvider({
+  children,
+}: {
+  children: ReactNode;
+}) {
+  const [closeLabel, setCloseLabel] = useState("Bezárás");
   const [toasts, setToasts] = useState<ToastRecord[]>([]);
   const nextId = useRef(1);
   const timers = useRef<Map<number, number>>(new Map());
@@ -77,7 +83,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   }, []);
 
   return (
-    <ToastContext.Provider value={{ pushToast }}>
+    <ToastContext.Provider value={{ pushToast, setCloseLabel }}>
       {children}
       <div
         className="pointer-events-none fixed bottom-5 right-5 z-[var(--ws-z-toast)] flex w-[340px] max-w-[calc(100vw-2.5rem)] flex-col gap-2.5"
@@ -132,7 +138,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               <button
                 type="button"
                 onClick={() => dismiss(t.id)}
-                aria-label="Close"
+                aria-label={closeLabel}
                 className="rounded-lg p-1 text-[var(--ws-ink-muted)] transition hover:bg-[var(--ws-pill-bg)] hover:text-[var(--ws-ink)]"
               >
                 <X size={14} aria-hidden="true" />

@@ -63,6 +63,23 @@ pub fn is_valid_startup_id(id: &str) -> bool {
             .any(|c| c.is_control() || matches!(c, '*' | '?' | '[' | ']'))
 }
 
+pub fn is_valid_program_id(id: &str) -> bool {
+    let Some((prefix, key)) = id.split_once(':') else {
+        return false;
+    };
+    if !matches!(prefix, "hklm64" | "hklm32" | "hkcu") {
+        return false;
+    }
+    !key.is_empty()
+        && key.trim() == key
+        && key != "."
+        && key.len() <= 256
+        && !key.contains('\\')
+        && !key.contains('/')
+        && !key.contains("..")
+        && !key.chars().any(|c| c.is_control())
+}
+
 pub fn is_protected_appx(package_name: &str) -> bool {
     let lower = package_name.trim().to_lowercase();
     PROTECTED_APPX_PREFIXES

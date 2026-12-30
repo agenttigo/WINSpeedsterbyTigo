@@ -4,6 +4,7 @@ use rayon::prelude::*;
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Instant, UNIX_EPOCH};
 use walkdir::WalkDir;
 use ws_types::{ExtensionStat, FileEntry, FolderStat, StorageAnalysisResult};
@@ -97,6 +98,17 @@ fn walk_dir_totals(dir: &Path, whitelist: &[String]) -> (u64, u64, u64, u64, Vec
 }
 
 pub fn analyze_storage(root: &Path, whitelist: &[String]) -> Result<StorageAnalysisResult, String> {
+    analyze_storage_with_progress(root, whitelist, |_, _, _| {})
+}
+
+pub fn analyze_storage_with_progress<F>(
+    root: &Path,
+    whitelist: &[String],
+    on_progress: F,
+) -> Result<StorageAnalysisResult, String>
+where
+    F: Fn(u64, u64, &str) + Sync,
+{
     let root_meta = fs::symlink_metadata(root)
         .map_err(|_| format!("Path does not exist: {}", root.display()))?;
     if root_meta.file_type().is_symlink() || !root_meta.is_dir() {
@@ -126,6 +138,8 @@ pub fn analyze_storage(root: &Path, whitelist: &[String]) -> Result<StorageAnaly
         }
     }
 
+    let total_dirs = subdirs.len() as u64;
+    let done_dirs = AtomicUsize::new(0);
     let dir_results: Vec<(FolderStat, u64, u64, Vec<FileEntry>, HashMap<String, (u64, u64)>)> =
         subdirs
             .par_iter()
@@ -135,6 +149,8 @@ pub fn analyze_storage(root: &Path, whitelist: &[String]) -> Result<StorageAnaly
                     .file_name()
                     .map(|n| n.to_string_lossy().to_string())
                     .unwrap_or_else(|| dir.to_string_lossy().to_string());
+                let current = (done_dirs.fetch_add(1, Ordering::Relaxed) + 1) as u64;
+                on_progress(current, total_dirs, &name);
                 let stat = FolderStat {
                     name,
                     path: dir.to_string_lossy().to_string(),

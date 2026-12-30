@@ -20,6 +20,15 @@ fn validate_whitelist(list: &[String]) -> Result<(), String> {
         if trimmed.is_empty() || trimmed.len() > 4096 || trimmed.chars().any(|c| c.is_control()) {
             return Err("Invalid whitelist entry.".to_string());
         }
+        let norm = trimmed.replace('\\', "/");
+        let stripped = norm.trim_end_matches('/');
+        if stripped.is_empty()
+            || (stripped.len() == 2
+                && stripped.as_bytes()[0].is_ascii_alphabetic()
+                && stripped.as_bytes()[1] == b':')
+        {
+            return Err("Root paths cannot be added to the whitelist.".to_string());
+        }
     }
     Ok(())
 }
@@ -48,6 +57,9 @@ pub fn dispatch_request(
             if !ws_optimizer::safety::is_valid_startup_id(&item_id) {
                 return Err("Invalid startup item identifier.".to_string());
             }
+            if !item_id.starts_with("hklm:") && !item_id.starts_with("task:") {
+                return Err("Elevated helper only modifies machine-wide (HKLM/Task) startup entries.".to_string());
+            }
             let items = ws_optimizer::list_startup_items(provider)?;
             let found = items
                 .iter()
@@ -57,8 +69,10 @@ pub fn dispatch_request(
             serde_json::to_value(undo).map_err(|e| e.to_string())
         }
         HelperRequest::SetTweakState { tweak_id, applied } => {
-            if ws_optimizer::catalog::find_tweak(&tweak_id).is_none() {
-                return Err("Unknown tweak id.".to_string());
+            let def = ws_optimizer::catalog::find_tweak(&tweak_id)
+                .ok_or_else(|| "Unknown tweak id.".to_string())?;
+            if !def.requires_admin {
+                return Err("Elevated helper only applies admin-required tweaks.".to_string());
             }
             let undo = ws_optimizer::set_tweak_applied(provider, &tweak_id, applied)?;
             serde_json::to_value(undo).map_err(|e| e.to_string())
@@ -69,6 +83,9 @@ pub fn dispatch_request(
         } => {
             let def = ws_optimizer::catalog::find_service(&service_name)
                 .ok_or_else(|| "Service is not in the allowlisted catalog.".to_string())?;
+            if ws_optimizer::safety::is_protected_service(def.name) {
+                return Err("Refusing to modify protected service.".to_string());
+            }
             let undo = ws_optimizer::set_service_start_type(provider, def.name, start_type)?;
             serde_json::to_value(undo).map_err(|e| e.to_string())
         }
@@ -84,8 +101,8 @@ pub fn dispatch_request(
             package_ids,
             interactive,
         } => {
-            if package_ids.len() > 50 {
-                return Err("Too many packages requested in a single batch.".to_string());
+            if package_ids.is_empty() || package_ids.len() > 50 {
+                return Err("Invalid package batch size.".to_string());
             }
             for id in &package_ids {
                 if !ws_optimizer::safety::is_valid_winget_id(id) {
@@ -99,6 +116,20 @@ pub fn dispatch_request(
             update_ids,
             auto_backup,
         } => {
+            if update_ids.is_empty() || update_ids.len() > 50 {
+                return Err("Invalid driver update batch size.".to_string());
+            }
+            for id in &update_ids {
+                let t = id.trim();
+                if t.is_empty()
+                    || t.len() > 64
+                    || !t
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+                {
+                    return Err("Invalid driver update identifier.".to_string());
+                }
+            }
             let root = ws_drivers::default_backup_root();
             ensure_admin_only_dir(&root)?;
             let res = ws_drivers::install_driver_updates(provider, &root, &update_ids, auto_backup)?;
@@ -115,12 +146,28 @@ pub fn dispatch_request(
             serde_json::to_value(info).map_err(|e| e.to_string())
         }
         HelperRequest::RestoreDriverBackup { backup_id } => {
+            if backup_id.is_empty()
+                || backup_id.len() > 128
+                || backup_id.contains(['/', '\\', ':'])
+                || backup_id.contains("..")
+                || backup_id.chars().any(|c| c.is_control())
+            {
+                return Err("Invalid driver backup identifier.".to_string());
+            }
             let root = ws_drivers::default_backup_root();
             ensure_admin_only_dir(&root)?;
             let msg = ws_drivers::restore_driver_backup(provider, &root, &backup_id)?;
             serde_json::to_value(msg).map_err(|e| e.to_string())
         }
         HelperRequest::DeleteDriverBackup { backup_id } => {
+            if backup_id.is_empty()
+                || backup_id.len() > 128
+                || backup_id.contains(['/', '\\', ':'])
+                || backup_id.contains("..")
+                || backup_id.chars().any(|c| c.is_control())
+            {
+                return Err("Invalid driver backup identifier.".to_string());
+            }
             let root = ws_drivers::default_backup_root();
             ensure_admin_only_dir(&root)?;
             ws_drivers::delete_driver_backup(&root, &backup_id)?;
@@ -131,6 +178,9 @@ pub fn dispatch_request(
             serde_json::to_value(msg).map_err(|e| e.to_string())
         }
         HelperRequest::RepairDriverDevice { device_id, action } => {
+            if !ws_drivers::is_valid_device_id(&device_id) {
+                return Err("Invalid device instance identifier.".to_string());
+            }
             let msg = ws_drivers::repair_driver_device(provider, &device_id, action)?;
             serde_json::to_value(msg).map_err(|e| e.to_string())
         }
@@ -139,6 +189,18 @@ pub fn dispatch_request(
             reason,
             whitelist,
         } => {
+            if file_path.is_empty()
+                || file_path.len() > 4096
+                || file_path.contains('\0')
+                || file_path.starts_with(r"\\")
+                || file_path.starts_with("//")
+                || !Path::new(&file_path).is_absolute()
+                || Path::new(&file_path)
+                    .components()
+                    .any(|c| matches!(c, std::path::Component::ParentDir))
+            {
+                return Err("Invalid quarantine target path.".to_string());
+            }
             let clean_reason = validate_label(&reason, 200)?;
             validate_whitelist(&whitelist)?;
             let qroot = ws_security::default_quarantine_root();
@@ -155,6 +217,14 @@ pub fn dispatch_request(
             entry_id,
             whitelist,
         } => {
+            if entry_id.is_empty()
+                || entry_id.len() > 128
+                || entry_id.contains(['/', '\\'])
+                || entry_id.contains("..")
+                || entry_id.chars().any(|c| c.is_control())
+            {
+                return Err("Invalid quarantine entry identifier.".to_string());
+            }
             validate_whitelist(&whitelist)?;
             let qroot = ws_security::default_quarantine_root();
             ensure_admin_only_dir(&qroot)?;
@@ -162,10 +232,49 @@ pub fn dispatch_request(
             serde_json::to_value(restored).map_err(|e| e.to_string())
         }
         HelperRequest::DeleteQuarantineEntry { entry_id } => {
+            if entry_id.is_empty()
+                || entry_id.len() > 128
+                || entry_id.contains(['/', '\\'])
+                || entry_id.contains("..")
+                || entry_id.chars().any(|c| c.is_control())
+            {
+                return Err("Invalid quarantine entry identifier.".to_string());
+            }
             let qroot = ws_security::default_quarantine_root();
             ensure_admin_only_dir(&qroot)?;
             ws_security::delete_quarantine_entry(&qroot, &entry_id)?;
             Ok(serde_json::Value::Null)
+        }
+        HelperRequest::UninstallProgram { program_id, quiet } => {
+            if !ws_optimizer::safety::is_valid_program_id(&program_id) {
+                return Err("Invalid program identifier.".to_string());
+            }
+            if !program_id.starts_with("hklm64:") && !program_id.starts_with("hklm32:") {
+                return Err("Elevated helper only handles machine-wide (HKLM) uninstallers.".to_string());
+            }
+            let msg = ws_optimizer::uninstall_program(provider, &program_id, quiet)?;
+            serde_json::to_value(msg).map_err(|e| e.to_string())
+        }
+        HelperRequest::DeleteLeftoverPaths { paths, whitelist } => {
+            if paths.is_empty() || paths.len() > 50 {
+                return Err("Invalid leftover paths batch size.".to_string());
+            }
+            validate_whitelist(&whitelist)?;
+            // Strict root confinement inside the elevated boundary: only %PROGRAMDATA% allowed directly
+            let mut allowed_roots = Vec::new();
+            if let Some(pd) = provider.expand_env_path("%PROGRAMDATA%") {
+                allowed_roots.push(pd);
+            }
+            let res = ws_cleaner::delete_leftover_paths_confined(
+                &paths,
+                Some(&allowed_roots),
+                &whitelist,
+            );
+            serde_json::to_value(res).map_err(|e| e.to_string())
+        }
+        HelperRequest::RunSystemRepair { action } => {
+            let res = ws_optimizer::run_system_repair(provider, action)?;
+            serde_json::to_value(res).map_err(|e| e.to_string())
         }
     }
 }

@@ -3,10 +3,14 @@ pub mod engine;
 pub mod safety;
 pub mod storage;
 
-pub use duplicates::find_duplicates;
-pub use engine::{clean_rules, delete_specific_files, load_default_rules, scan_rules};
+pub use duplicates::{find_duplicates, find_duplicates_with_progress};
+pub use engine::{
+    clean_rules, clean_rules_with_progress, delete_leftover_paths, delete_leftover_paths_confined,
+    delete_specific_files, has_reparse_ancestor_from, load_default_rules, scan_rules,
+    scan_rules_with_progress,
+};
 pub use safety::is_protected_path;
-pub use storage::analyze_storage;
+pub use storage::{analyze_storage, analyze_storage_with_progress};
 
 #[cfg(test)]
 mod tests {
@@ -197,5 +201,41 @@ mod tests {
             assert!(real_file.exists());
             let _ = fs::remove_dir_all(dir);
         }
+    }
+
+    #[test]
+    fn delete_leftover_paths_removes_safe_dir_and_blocks_roots_and_symlinks() {
+        let root = make_temp_dir("leftover");
+        let app_dir = root.join("Vendor").join("SampleApp");
+        fs::create_dir_all(app_dir.join("cache")).unwrap();
+        fs::write(app_dir.join("cache").join("data.bin"), vec![7u8; 2048]).unwrap();
+
+        // Shallow/root path must be rejected
+        let root_res = delete_leftover_paths(&["/tmp".to_string(), "C:\\Users".to_string()], &[]);
+        assert_eq!(root_res.deleted_files, 0);
+        assert!(!root_res.errors.is_empty());
+
+        // Safe nested app directory should be removed cleanly
+        let ok_res = delete_leftover_paths(&[app_dir.to_string_lossy().to_string()], &[]);
+        assert_eq!(ok_res.deleted_files, 1);
+        assert_eq!(ok_res.freed_bytes, 2048);
+        assert!(!app_dir.exists());
+
+        #[cfg(unix)]
+        {
+            let real_dir = root.join("real_target");
+            fs::create_dir_all(&real_dir).unwrap();
+            let real_file = real_dir.join("keep.txt");
+            fs::write(&real_file, b"important").unwrap();
+            let link_dir = root.join("Vendor").join("LinkApp");
+            fs::create_dir_all(link_dir.parent().unwrap()).unwrap();
+            std::os::unix::fs::symlink(&real_dir, &link_dir).unwrap();
+
+            let link_res = delete_leftover_paths(&[link_dir.to_string_lossy().to_string()], &[]);
+            assert_eq!(link_res.deleted_files, 0);
+            assert!(real_file.exists());
+        }
+
+        let _ = fs::remove_dir_all(root);
     }
 }

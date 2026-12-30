@@ -225,6 +225,7 @@ export function SecurityView({ onChanged, lang, dict }: SecurityViewProps) {
         actions={
           <SegmentedControl<SecSubTab>
             mode="tablist"
+            idPrefix="sec"
             floating
             ariaLabel={dict.secTitle}
             value={subTab}
@@ -258,7 +259,12 @@ export function SecurityView({ onChanged, lang, dict }: SecurityViewProps) {
 
       {/* SCANNER TAB */}
       {subTab === "scan" && (
-        <div className="space-y-4">
+        <div
+          role="tabpanel"
+          id="sec-panel-scan"
+          aria-labelledby="sec-tab-scan"
+          className="space-y-4"
+        >
           <div
             className="grid grid-cols-1 gap-3 md:grid-cols-3"
             role="radiogroup"
@@ -467,7 +473,12 @@ export function SecurityView({ onChanged, lang, dict }: SecurityViewProps) {
 
       {/* DEFENDER & AUDIT TAB */}
       {subTab === "audit" && (
-        <div className="space-y-4">
+        <div
+          role="tabpanel"
+          id="sec-panel-audit"
+          aria-labelledby="sec-tab-audit"
+          className="space-y-4"
+        >
           <div className="flex justify-end">
             <button
               type="button"
@@ -621,8 +632,13 @@ export function SecurityView({ onChanged, lang, dict }: SecurityViewProps) {
       )}
 
       {/* QUARANTINE TAB */}
-      {subTab === "quarantine" &&
-        (!quarantineLoaded ? (
+      {subTab === "quarantine" && (
+        <div
+          role="tabpanel"
+          id="sec-panel-quarantine"
+          aria-labelledby="sec-tab-quarantine"
+        >
+        {!quarantineLoaded ? (
           <SkeletonList
             count={3}
             activity={{ title: dict.secTabQuarantine, tone: "obsidian" }}
@@ -683,11 +699,18 @@ export function SecurityView({ onChanged, lang, dict }: SecurityViewProps) {
               </div>
             ))}
           </div>
-        ))}
+        )}
+        </div>
+      )}
 
       {/* HASH LOOKUP TAB */}
       {subTab === "hash" && (
-        <div className="space-y-4">
+        <div
+          role="tabpanel"
+          id="sec-panel-hash"
+          aria-labelledby="sec-tab-hash"
+          className="space-y-4"
+        >
           <div className="glass-panel space-y-3 rounded-[var(--ws-radius-card)] p-5">
             <div className="flex flex-wrap gap-2.5">
               <input

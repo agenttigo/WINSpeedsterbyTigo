@@ -55,11 +55,18 @@ fn invoke_elevated_windows(req: &HelperRequest) -> Result<serde_json::Value, Str
     use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
 
     const MAX_RESPONSE_BYTES: u64 = 2 * 1024 * 1024;
-    const WAIT_TIMEOUT_MS: u32 = 300_000;
+    let wait_timeout_ms: u32 = match req {
+        HelperRequest::RunSystemRepair { .. } => 1_200_000, // 20 min for SFC / DISM
+        _ => 300_000,
+    };
 
     let helper_exe = helper_binary_path()?;
-    let ipc_dir = std::env::temp_dir().join(format!("ws_helper_ipc_{}", Uuid::new_v4()));
-    fs::create_dir(&ipc_dir).map_err(|e| format!("Failed to create IPC temp dir: {e}"))?;
+    let ipc_base = directories::ProjectDirs::from("io", "tigo", "WINSpeedster")
+        .map(|d| d.cache_dir().to_path_buf())
+        .unwrap_or_else(std::env::temp_dir);
+    let _ = fs::create_dir_all(&ipc_base);
+    let ipc_dir = ipc_base.join(format!("ws_helper_ipc_{}", Uuid::new_v4()));
+    fs::create_dir(&ipc_dir).map_err(|e| format!("Failed to create IPC dir: {e}"))?;
 
     let req_path = ipc_dir.join("request.json");
     let resp_path = ipc_dir.join("response.json");
@@ -71,10 +78,29 @@ fn invoke_elevated_windows(req: &HelperRequest) -> Result<serde_json::Value, Str
             return Err(format!("Failed to serialize helper request: {e}"));
         }
     };
-    if let Err(e) = fs::write(&req_path, req_json.as_bytes()) {
-        let _ = fs::remove_dir_all(&ipc_dir);
-        return Err(format!("Failed to write helper request: {e}"));
-    }
+    let req_lock = (|| -> Result<fs::File, String> {
+        use std::io::Write;
+        use std::os::windows::fs::OpenOptionsExt;
+        // Deny write/delete sharing so request.json cannot be altered while UAC prompt is open.
+        let mut f = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .share_mode(1) // FILE_SHARE_READ
+            .open(&req_path)
+            .map_err(|e| format!("Failed to create helper request: {e}"))?;
+        f.write_all(req_json.as_bytes())
+            .map_err(|e| format!("Failed to write helper request: {e}"))?;
+        f.flush()
+            .map_err(|e| format!("Failed to flush helper request: {e}"))?;
+        Ok(f)
+    })();
+    let req_handle = match req_lock {
+        Ok(h) => h,
+        Err(e) => {
+            let _ = fs::remove_dir_all(&ipc_dir);
+            return Err(e);
+        }
+    };
 
     let verb: Vec<u16> = std::ffi::OsStr::new("runas")
         .encode_wide()
@@ -107,20 +133,23 @@ fn invoke_elevated_windows(req: &HelperRequest) -> Result<serde_json::Value, Str
 
     let launched = unsafe { ShellExecuteExW(&mut sei) };
     if launched.is_err() {
+        drop(req_handle);
         let _ = fs::remove_dir_all(&ipc_dir);
         return Err("UAC elevation was cancelled or denied.".to_string());
     }
 
     if !sei.hProcess.is_invalid() {
-        let wait_res = unsafe { WaitForSingleObject(sei.hProcess, WAIT_TIMEOUT_MS) };
+        let wait_res = unsafe { WaitForSingleObject(sei.hProcess, wait_timeout_ms) };
         unsafe {
             let _ = CloseHandle(sei.hProcess);
         }
         if wait_res != WAIT_OBJECT_0 {
+            drop(req_handle);
             let _ = fs::remove_dir_all(&ipc_dir);
             return Err("Elevated helper timed out.".to_string());
         }
     }
+    drop(req_handle);
 
     let read_res = (|| -> Result<HelperResponse, String> {
         let meta = fs::symlink_metadata(&resp_path)

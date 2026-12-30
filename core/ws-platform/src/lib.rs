@@ -3,8 +3,9 @@ use std::sync::Arc;
 use sysinfo::{Disks, System};
 use ws_types::{
     AppxPackageItem, DefenderStatus, DiskInfo, DnsPreset, DriverInstallResult, DriverItem,
-    DriverRepairAction, DriverUpdateItem, PersistenceAuditResult, RestorePointInfo,
-    ServiceStartType, StartupItem, SystemOverview, ThreatFinding, WingetUpgradeItem,
+    DriverRepairAction, DriverUpdateItem, InstalledProgram, PersistenceAuditResult,
+    RestorePointInfo, ServiceStartType, StartupItem, SystemOverview, SystemRepairAction,
+    SystemRepairResult, ThreatFinding, WingetUpgradeItem,
 };
 
 #[cfg(windows)]
@@ -66,6 +67,17 @@ pub trait SystemProvider: Send + Sync {
         Ok(Vec::new())
     }
     fn upgrade_winget_package(&self, _package_id: &str, _interactive: bool) -> Result<String, String> {
+        Err("Not supported on this provider".to_string())
+    }
+
+    // Phase 5 (v0.4.0): Deep Uninstaller & Windows System Repair
+    fn list_installed_programs(&self) -> Result<Vec<InstalledProgram>, String> {
+        Ok(Vec::new())
+    }
+    fn uninstall_program(&self, _program_id: &str, _quiet: bool) -> Result<String, String> {
+        Err("Not supported on this provider".to_string())
+    }
+    fn run_system_repair(&self, _action: SystemRepairAction) -> Result<SystemRepairResult, String> {
         Err("Not supported on this provider".to_string())
     }
 
@@ -229,8 +241,28 @@ pub(crate) fn collect_sysinfo_overview(
     }
 }
 
+/// Resolves the Windows System32 directory directly from the OS via `GetSystemDirectoryW`,
+/// never trusting the mutable `SystemRoot` environment variable.
+#[cfg(windows)]
+pub fn windows_system32_dir() -> Result<PathBuf, String> {
+    use std::ffi::OsString;
+    use std::os::windows::ffi::OsStringExt;
+    use ::windows::Win32::System::SystemInformation::GetSystemDirectoryW;
+
+    let mut buf = [0u16; 260];
+    let len = unsafe { GetSystemDirectoryW(Some(&mut buf)) } as usize;
+    if len == 0 || len >= buf.len() {
+        return Err("GetSystemDirectoryW failed to resolve System32.".to_string());
+    }
+    let dir = PathBuf::from(OsString::from_wide(&buf[..len]));
+    if !dir.is_absolute() || !dir.is_dir() {
+        return Err("Resolved System32 directory is invalid.".to_string());
+    }
+    Ok(dir)
+}
+
 /// Creates `dir` and applies restrictive permissions so non-admin users cannot tamper with it.
-/// On Windows, uses locale-independent SIDs via absolute `%SystemRoot%\System32\icacls.exe`:
+/// On Windows, uses locale-independent SIDs via `GetSystemDirectoryW`\icacls.exe:
 /// SYSTEM + Administrators get Full Control; Authenticated Users get Read-Only access.
 pub fn ensure_admin_only_dir(dir: &Path) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("Failed to create protected directory: {e}"))?;
@@ -241,18 +273,7 @@ pub fn ensure_admin_only_dir(dir: &Path) -> Result<(), String> {
         use std::process::Command;
 
         const CREATE_NO_WINDOW: u32 = 0x08000000;
-        let root = std::env::var("SystemRoot")
-            .ok()
-            .filter(|v| {
-                let b = v.as_bytes();
-                b.len() >= 3
-                    && b[0].is_ascii_alphabetic()
-                    && b[1] == b':'
-                    && (b[2] == b'\\' || b[2] == b'/')
-                    && !v.contains('\0')
-            })
-            .unwrap_or_else(|| r"C:\Windows".to_string());
-        let icacls = PathBuf::from(root).join("System32").join("icacls.exe");
+        let icacls = windows_system32_dir()?.join("icacls.exe");
         if !icacls.is_file() {
             return Err("System32\\icacls.exe not found.".to_string());
         }
@@ -424,6 +445,168 @@ pub fn sanitize_winget_output(raw: &str) -> String {
     }
 }
 
+/// Decodes Windows CLI output safely. Tools like `sfc.exe` emit UTF-16LE with NUL bytes,
+/// while other commands emit UTF-8. Normalizes line breaks and strips control chars.
+pub fn decode_windows_console_output(bytes: &[u8]) -> String {
+    if bytes.is_empty() {
+        return String::new();
+    }
+    let decoded = if bytes.len() >= 2 && bytes.len() % 2 == 0 && bytes.iter().filter(|&&b| b == 0).count() > bytes.len() / 6 {
+        let mut units = Vec::with_capacity(bytes.len() / 2);
+        for chunk in bytes.chunks_exact(2) {
+            units.push(u16::from_le_bytes([chunk[0], chunk[1]]));
+        }
+        String::from_utf16_lossy(&units)
+    } else {
+        String::from_utf8_lossy(bytes).into_owned()
+    };
+
+    decoded
+        .split(['\r', '\n'])
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(|line| {
+            line.chars()
+                .filter(|c| !c.is_control() || *c == '\t')
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Returns `true` if `basename` is a Windows shell interpreter or LOLBin that must never run from an UninstallString.
+pub fn is_blocked_uninstaller_exe(basename: &str) -> bool {
+    let base = basename.trim().to_ascii_lowercase();
+    matches!(
+        base.as_str(),
+        "cmd.exe"
+            | "powershell.exe"
+            | "pwsh.exe"
+            | "wscript.exe"
+            | "cscript.exe"
+            | "mshta.exe"
+            | "rundll32.exe"
+            | "regsvr32.exe"
+            | "forfiles.exe"
+            | "pcalua.exe"
+            | "explorer.exe"
+            | "control.exe"
+            | "installutil.exe"
+            | "msbuild.exe"
+            | "wmic.exe"
+            | "certutil.exe"
+            | "bitsadmin.exe"
+            | "conhost.exe"
+            | "bash.exe"
+            | "wsl.exe"
+            | "mmc.exe"
+            | "schtasks.exe"
+    )
+}
+
+fn tokenize_command_args(input: &str) -> Result<Vec<String>, String> {
+    let mut tokens = Vec::new();
+    let mut chars = input.chars().peekable();
+    while let Some(&ch) = chars.peek() {
+        if ch.is_whitespace() {
+            chars.next();
+            continue;
+        }
+        if ch == '"' {
+            chars.next();
+            let mut tok = String::new();
+            let mut closed = false;
+            for c in chars.by_ref() {
+                if c == '"' {
+                    closed = true;
+                    break;
+                }
+                tok.push(c);
+            }
+            if !closed {
+                return Err("Unterminated quote in uninstall command.".to_string());
+            }
+            if !tok.is_empty() {
+                tokens.push(tok);
+            }
+        } else {
+            let mut tok = String::new();
+            while let Some(&c) = chars.peek() {
+                if c.is_whitespace() {
+                    break;
+                }
+                tok.push(c);
+                chars.next();
+            }
+            if !tok.is_empty() {
+                tokens.push(tok);
+            }
+        }
+    }
+    Ok(tokens)
+}
+
+/// Safely splits a Windows registry `UninstallString` into `(executable, args)` without invoking a shell.
+/// Rejects shell metacharacters, network/relative paths, and refuses shell/LOLBin interpreters.
+pub fn parse_uninstall_command(raw: &str) -> Result<(String, Vec<String>), String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 2048 {
+        return Err("Invalid uninstall command length.".to_string());
+    }
+    if trimmed.chars().any(|c| {
+        c.is_control() || matches!(c, '|' | '&' | ';' | '>' | '<' | '`' | '$')
+    }) {
+        return Err("Uninstall command contains unsafe characters.".to_string());
+    }
+
+    let tokens = tokenize_command_args(trimmed)?;
+    if tokens.is_empty() {
+        return Err("Empty uninstall command.".to_string());
+    }
+
+    let (exe, args) = if tokens[0].to_ascii_lowercase().ends_with(".exe") {
+        (tokens[0].clone(), tokens[1..].to_vec())
+    } else if !trimmed.starts_with('"') {
+        let lower = trimmed.to_ascii_lowercase();
+        let mut match_pos: Option<usize> = None;
+        let mut search_from = 0;
+        while let Some(rel) = lower[search_from..].find(".exe") {
+            let abs = search_from + rel;
+            let after = abs + 4;
+            if after == lower.len() || lower.as_bytes()[after].is_ascii_whitespace() {
+                match_pos = Some(abs);
+            }
+            search_from = after;
+        }
+        if let Some(pos) = match_pos {
+            let end = pos + 4;
+            let exe_part = trimmed[..end].trim().to_string();
+            let rest = trimmed[end..].trim();
+            let rest_args = if rest.is_empty() {
+                Vec::new()
+            } else {
+                tokenize_command_args(rest)?
+            };
+            (exe_part, rest_args)
+        } else {
+            return Err("Uninstall command does not point to an .exe executable.".to_string());
+        }
+    } else {
+        return Err("Uninstall command does not point to an .exe executable.".to_string());
+    };
+
+    if exe.starts_with(r"\\") || exe.starts_with("//") {
+        return Err("Network and device paths are not permitted for uninstallers.".to_string());
+    }
+
+    let exe_lower = exe.to_ascii_lowercase();
+    let base = exe_lower.rsplit(['\\', '/']).next().unwrap_or(&exe_lower);
+    if is_blocked_uninstaller_exe(base) {
+        return Err("Refusing to invoke shell interpreter or LOLBin from uninstall string.".to_string());
+    }
+    Ok((exe, args))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -489,5 +672,36 @@ Installer log is available at: C:\\Users\\test\\pdf24.log";
         assert!(cleaned.contains("Installer failed with exit code: 1"));
         assert!(cleaned.contains("pdf24.log"));
         assert_eq!(cleaned.matches("Installer failed with exit code: 1").count(), 1);
+    }
+
+    #[test]
+    fn decode_windows_console_output_handles_utf16le_and_utf8() {
+        let utf16_bytes: Vec<u8> = "Windows Resource Protection\r\nOK"
+            .encode_utf16()
+            .flat_map(|u| u.to_le_bytes())
+            .collect();
+        let text = decode_windows_console_output(&utf16_bytes);
+        assert_eq!(text, "Windows Resource Protection\nOK");
+
+        let utf8_text = decode_windows_console_output(b"Line 1\r\n\r\nLine 2\r");
+        assert_eq!(utf8_text, "Line 1\nLine 2");
+    }
+
+    #[test]
+    fn parse_uninstall_command_parses_safely_and_blocks_shells() {
+        let (exe, args) =
+            parse_uninstall_command(r#""C:\Program Files\App\uninst.exe" /S --quiet"#).unwrap();
+        assert_eq!(exe, r"C:\Program Files\App\uninst.exe");
+        assert_eq!(args, vec!["/S", "--quiet"]);
+
+        let (exe2, args2) =
+            parse_uninstall_command(r"C:\Program Files\7-Zip\Uninstall.exe /S").unwrap();
+        assert_eq!(exe2, r"C:\Program Files\7-Zip\Uninstall.exe");
+        assert_eq!(args2, vec!["/S"]);
+
+        assert!(parse_uninstall_command(r#"cmd.exe /c del C:\temp"#).is_err());
+        assert!(parse_uninstall_command(r#"powershell.exe -Command calc"#).is_err());
+        assert!(parse_uninstall_command(r#""C:\App\u.exe" /S & whoami"#).is_err());
+        assert!(parse_uninstall_command(r#""C:\App\u.exe" $(calc)"#).is_err());
     }
 }

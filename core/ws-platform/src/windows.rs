@@ -3,7 +3,7 @@ use chrono::Utc;
 use std::env;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use sysinfo::{Disks, System};
 use walkdir::WalkDir;
@@ -21,9 +21,10 @@ use windows::Win32::UI::Shell::{
 use ws_types::{
     AppxCategory, AppxPackageItem, DefenderStatus, DnsPreset, DriverClass, DriverHealthStatus,
     DriverInstallResult, DriverItem, DriverRepairAction, DriverUpdateItem, DriverUpdateSource,
-    PersistenceAuditItem, PersistenceAuditResult, RestorePointInfo, ServiceStartType,
-    StartupImpact, StartupItem, StartupSource, SystemOverview, ThreatFinding, ThreatSeverity,
-    ThreatSource, WingetUpgradeItem,
+    InstalledProgram, PersistenceAuditItem, PersistenceAuditResult, ProgramScope, RestorePointInfo,
+    ServiceStartType, StartupImpact, StartupItem, StartupSource, SystemOverview,
+    SystemRepairAction, SystemRepairResult, ThreatFinding, ThreatSeverity, ThreatSource,
+    WingetUpgradeItem,
 };
 
 const CREATE_NO_WINDOW: u32 = 0x08000000;
@@ -118,18 +119,7 @@ impl WindowsProvider {
     }
 
     fn system32_exe(rel: &str) -> Result<PathBuf, String> {
-        let root = env::var("SystemRoot")
-            .ok()
-            .filter(|v| {
-                let b = v.as_bytes();
-                b.len() >= 3
-                    && b[0].is_ascii_alphabetic()
-                    && b[1] == b':'
-                    && (b[2] == b'\\' || b[2] == b'/')
-                    && !v.contains('\0')
-            })
-            .unwrap_or_else(|| r"C:\Windows".to_string());
-        let path = PathBuf::from(root).join("System32").join(rel);
+        let path = crate::windows_system32_dir()?.join(rel);
         if !path.is_file() {
             return Err(format!("System executable not found: {rel}"));
         }
@@ -1475,6 +1465,381 @@ if ($findings.Count -eq 0) { '[]' } else { ConvertTo-Json -InputObject @($findin
             items,
             checked_areas: 4,
             audited_at: Utc::now().to_rfc3339(),
+        })
+    }
+
+    fn list_installed_programs(&self) -> Result<Vec<InstalledProgram>, String> {
+        let script = r#"
+$roots = @(
+  @{ prefix = 'hklm64'; path = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*'; scope = 'machine' },
+  @{ prefix = 'hklm32'; path = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'; scope = 'machine' },
+  @{ prefix = 'hkcu'; path = 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*'; scope = 'user' }
+)
+$items = @()
+foreach ($r in $roots) {
+  if (Test-Path ($r.path -replace '\\\*$', '')) {
+    Get-ItemProperty -Path $r.path -ErrorAction SilentlyContinue | ForEach-Object {
+      if ($_.SystemComponent -eq 1) { return }
+      if (-not $_.DisplayName -or -not $_.UninstallString) { return }
+      $key = $_.PSChildName
+      if (-not $key) { return }
+      $sizeKb = 0
+      try { $sizeKb = [int64]$_.EstimatedSize } catch {}
+      $items += [PSCustomObject]@{
+        id = "$($r.prefix):$key"
+        displayName = [string]$_.DisplayName
+        publisher = if ($_.Publisher) { [string]$_.Publisher } else { '' }
+        version = if ($_.DisplayVersion) { [string]$_.DisplayVersion } else { '' }
+        installDate = if ($_.InstallDate) { [string]$_.InstallDate } else { '' }
+        estimatedSizeKb = [math]::Max(0, $sizeKb)
+        installLocation = if ($_.InstallLocation) { [string]$_.InstallLocation } else { $null }
+        scope = $r.scope
+        hasQuietUninstall = [bool]($_.QuietUninstallString)
+        requiresAdmin = ($r.scope -eq 'machine')
+      }
+    }
+  }
+}
+if ($items.Count -eq 0) { '[]' } else { ConvertTo-Json -InputObject @($items) -Compress -Depth 2 }
+"#;
+        let out = Self::ps_command(script)?;
+        let parsed = parse_ps_json_array(&out, "installed programs")?;
+        let mut programs = Vec::new();
+        for v in parsed {
+            let id = v.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string();
+            let display_name = v
+                .get("displayName")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            if id.is_empty() || display_name.is_empty() {
+                continue;
+            }
+            let scope = if v.get("scope").and_then(|x| x.as_str()) == Some("user") {
+                ProgramScope::User
+            } else {
+                ProgramScope::Machine
+            };
+            programs.push(InstalledProgram {
+                id,
+                display_name,
+                publisher: v
+                    .get("publisher")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .trim()
+                    .to_string(),
+                version: v
+                    .get("version")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .trim()
+                    .to_string(),
+                install_date: v
+                    .get("installDate")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .trim()
+                    .to_string(),
+                estimated_size_kb: v
+                    .get("estimatedSizeKb")
+                    .and_then(|x| x.as_u64())
+                    .unwrap_or(0),
+                install_location: v
+                    .get("installLocation")
+                    .and_then(|x| x.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string),
+                scope,
+                has_quiet_uninstall: v
+                    .get("hasQuietUninstall")
+                    .and_then(|x| x.as_bool())
+                    .unwrap_or(false),
+                requires_admin: v
+                    .get("requiresAdmin")
+                    .and_then(|x| x.as_bool())
+                    .unwrap_or(scope == ProgramScope::Machine),
+            });
+        }
+        Ok(programs)
+    }
+
+    fn uninstall_program(&self, program_id: &str, quiet: bool) -> Result<String, String> {
+        let (prefix, key) = program_id
+            .split_once(':')
+            .ok_or_else(|| "Invalid program identifier.".to_string())?;
+        if key.is_empty()
+            || key.len() > 256
+            || key.contains('\\')
+            || key.contains('/')
+            || key.contains("..")
+            || key.chars().any(|c| c.is_control())
+        {
+            return Err("Invalid program registry key.".to_string());
+        }
+        let (reg_base, requires_admin) = match prefix {
+            "hklm64" => (r"HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall", true),
+            "hklm32" => (r"HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall", true),
+            "hkcu" => (r"HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall", false),
+            _ => return Err("Unsupported program registry hive.".to_string()),
+        };
+        if requires_admin && !self.is_elevated() {
+            return Err("Administrator privileges (UAC) are required to uninstall machine-wide programs.".to_string());
+        }
+
+        let reg_path = format!(r"{reg_base}\{key}");
+        let script = r#"
+$item = Get-ItemProperty -LiteralPath $env:WS_REG_PATH -ErrorAction Stop
+$cmd = if ($env:WS_QUIET -eq '1' -and $item.QuietUninstallString) { [string]$item.QuietUninstallString } else { [string]$item.UninstallString }
+if (-not $cmd) { throw 'UninstallString missing' }
+Write-Output $cmd
+"#;
+        let raw_cmd = Self::ps_command_with_env(
+            script,
+            &[
+                ("WS_REG_PATH", &reg_path),
+                ("WS_QUIET", if quiet { "1" } else { "0" }),
+            ],
+        )?;
+        let raw_trimmed = raw_cmd.trim();
+        let (exe_str, args) = crate::parse_uninstall_command(raw_trimmed)?;
+        let exe_base = exe_str
+            .rsplit(['\\', '/'])
+            .next()
+            .unwrap_or(&exe_str)
+            .to_ascii_lowercase();
+
+        // Safe direct msiexec handling for Windows Installer GUID entries
+        if exe_base == "msiexec.exe" {
+            let mut guid_opt: Option<String> = None;
+            for (idx, tok) in args.iter().enumerate() {
+                let tl = tok.to_ascii_lowercase();
+                if matches!(tl.as_str(), "/x" | "/i" | "-x" | "-i") {
+                    if let Some(next) = args.get(idx + 1) {
+                        if next.len() == 38
+                            && next.starts_with('{')
+                            && next.ends_with('}')
+                            && Self::is_guid(&next[1..37])
+                        {
+                            guid_opt = Some(next.clone());
+                            break;
+                        }
+                    }
+                } else if (tl.starts_with("/x{") || tl.starts_with("/i{")) && tok.len() == 40 {
+                    let g = &tok[2..];
+                    if g.ends_with('}') && Self::is_guid(&g[1..37]) {
+                        guid_opt = Some(g.to_string());
+                        break;
+                    }
+                }
+            }
+            let guid = guid_opt
+                .ok_or_else(|| "Invalid or missing MSI product code in uninstall string.".to_string())?;
+            let msiexec = Self::system32_exe("msiexec.exe")?;
+            let mut cmd = Command::new(&msiexec);
+            if let Some(dir) = msiexec.parent() {
+                cmd.current_dir(dir);
+            }
+            cmd.args(["/x", &guid]);
+            if quiet {
+                cmd.arg("/qn");
+                cmd.creation_flags(CREATE_NO_WINDOW);
+            } else {
+                cmd.arg("/qb");
+            }
+            cmd.stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            let status = cmd
+                .status()
+                .map_err(|e| format!("Failed to launch msiexec: {e}"))?;
+            if !status.success() {
+                return Err(format!(
+                    "msiexec exited with status {}",
+                    status.code().unwrap_or(-1)
+                ));
+            }
+            return Ok(format!("Uninstalled MSI package {guid}."));
+        }
+
+        if exe_str.starts_with(r"\\") || exe_str.starts_with("//") || exe_str.contains('\0') {
+            return Err("Network and device paths are not permitted for uninstallers.".to_string());
+        }
+        let exe_path = PathBuf::from(&exe_str);
+        if !exe_path.is_absolute() {
+            return Err("Uninstaller path must be absolute.".to_string());
+        }
+        let meta = std::fs::symlink_metadata(&exe_path)
+            .map_err(|_| "Uninstaller executable was not found on disk.".to_string())?;
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            return Err("Uninstaller executable must be a regular file.".to_string());
+        }
+        let canon = std::fs::canonicalize(&exe_path)
+            .map_err(|_| "Unable to resolve uninstaller executable path.".to_string())?;
+        // Re-check canonical basename to defeat 8.3 short-name bypasses (e.g., POWERS~1.EXE)
+        let canon_base = canon
+            .file_name()
+            .map(|n| n.to_string_lossy().to_ascii_lowercase())
+            .unwrap_or_default();
+        if crate::is_blocked_uninstaller_exe(&canon_base) {
+            return Err("Refusing to invoke shell interpreter or LOLBin from uninstall string.".to_string());
+        }
+        if requires_admin {
+            let lower_canon = canon.to_string_lossy().to_ascii_lowercase();
+            if lower_canon.contains(r"\appdata\local\temp\") || lower_canon.contains(r"\downloads\") {
+                return Err("Refusing to run HKLM uninstaller from a user-writable Temp or Downloads folder.".to_string());
+            }
+        }
+        let mut cmd = Command::new(&canon);
+        if let Some(dir) = canon.parent() {
+            cmd.current_dir(dir);
+        }
+        cmd.args(&args);
+        if quiet {
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        cmd.stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let status = cmd
+            .status()
+            .map_err(|e| format!("Failed to launch uninstaller: {e}"))?;
+        if !status.success() {
+            return Err(format!(
+                "Uninstaller exited with status {}",
+                status.code().unwrap_or(-1)
+            ));
+        }
+        Ok(format!("Uninstaller completed for {key}."))
+    }
+
+    fn run_system_repair(&self, action: SystemRepairAction) -> Result<SystemRepairResult, String> {
+        if !self.is_elevated() {
+            return Err("Administrator privileges (UAC) are required for Windows system repair tools.".to_string());
+        }
+        let start = std::time::Instant::now();
+        let (success, reboot_required, raw_output) = match action {
+            SystemRepairAction::SfcScannow => {
+                let sfc = Self::system32_exe("sfc.exe")?;
+                let out = Command::new(sfc)
+                    .arg("/scannow")
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .output()
+                    .map_err(|e| format!("Failed to launch sfc.exe: {e}"))?;
+                let stdout = crate::decode_windows_console_output(&out.stdout);
+                let stderr = crate::decode_windows_console_output(&out.stderr);
+                let combined = [stdout, stderr]
+                    .into_iter()
+                    .filter(|s| !s.is_empty())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                (out.status.success(), false, combined)
+            }
+            SystemRepairAction::DismRestoreHealth => {
+                let dism = Self::system32_exe("DISM.exe")?;
+                let out = Command::new(dism)
+                    .args(["/Online", "/Cleanup-Image", "/RestoreHealth"])
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .output()
+                    .map_err(|e| format!("Failed to launch DISM.exe: {e}"))?;
+                let stdout = crate::decode_windows_console_output(&out.stdout);
+                let stderr = crate::decode_windows_console_output(&out.stderr);
+                let combined = [stdout, stderr]
+                    .into_iter()
+                    .filter(|s| !s.is_empty())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                (out.status.success(), false, combined)
+            }
+            SystemRepairAction::NetworkReset => {
+                let netsh = Self::system32_exe("netsh.exe")?;
+                let ipconfig = Self::ipconfig_exe()?;
+                let mut logs = Vec::new();
+                let mut all_ok = true;
+                for (label, exe, args) in [
+                    ("netsh winsock reset", &netsh, vec!["winsock", "reset"]),
+                    ("netsh int ip reset", &netsh, vec!["int", "ip", "reset"]),
+                    ("ipconfig /flushdns", &ipconfig, vec!["/flushdns"]),
+                ] {
+                    match Command::new(exe)
+                        .args(&args)
+                        .creation_flags(CREATE_NO_WINDOW)
+                        .output()
+                    {
+                        Ok(o) => {
+                            if !o.status.success() {
+                                all_ok = false;
+                            }
+                            let txt = crate::decode_windows_console_output(&o.stdout);
+                            let err_txt = crate::decode_windows_console_output(&o.stderr);
+                            let body = if err_txt.is_empty() {
+                                txt
+                            } else if txt.is_empty() {
+                                err_txt
+                            } else {
+                                format!("{txt}\n{err_txt}")
+                            };
+                            logs.push(format!("=== {label} ===\n{body}"));
+                        }
+                        Err(e) => {
+                            all_ok = false;
+                            logs.push(format!("=== {label} ===\nError: {e}"));
+                        }
+                    }
+                }
+                (all_ok, true, logs.join("\n\n"))
+            }
+            SystemRepairAction::SsdTrim => {
+                let script = r#"
+$ssdDisks = @(Get-PhysicalDisk -ErrorAction SilentlyContinue | Where-Object { $_.MediaType -eq 'SSD' } | Select-Object -ExpandProperty DeviceId)
+$vols = @(Get-Volume -ErrorAction Stop | Where-Object { $_.DriveLetter -and $_.DriveType -eq 'Fixed' })
+$failed = $false
+$lines = @()
+foreach ($v in $vols) {
+  if ($ssdDisks.Count -gt 0) {
+    $part = Get-Partition -DriveLetter $v.DriveLetter -ErrorAction SilentlyContinue
+    if ($part -and ($ssdDisks -notcontains [string]$part.DiskNumber)) {
+      $lines += "$($v.DriveLetter): Skipped (non-SSD media)"
+      continue
+    }
+  }
+  try {
+    $res = Optimize-Volume -DriveLetter $v.DriveLetter -ReTrim -Verbose -ErrorAction Stop 4>&1
+    $msg = ($res | Out-String).Trim()
+    $lines += "$($v.DriveLetter): $msg"
+  } catch {
+    $failed = $true
+    $lines += "$($v.DriveLetter): ERROR $($_.Exception.Message)"
+  }
+}
+if ($failed) { Write-Output "WS_TRIM_FAILED" }
+$lines -join "`n"
+"#;
+                let raw = Self::ps_command(script)?;
+                let ok = !raw.contains("WS_TRIM_FAILED");
+                let cleaned = crate::decode_windows_console_output(
+                    raw.replace("WS_TRIM_FAILED", "").as_bytes(),
+                );
+                (ok, false, cleaned)
+            }
+        };
+
+        let capped = if raw_output.chars().count() > 8000 {
+            let skip = raw_output.chars().count() - 8000;
+            format!("...{}", raw_output.chars().skip(skip).collect::<String>())
+        } else {
+            raw_output
+        };
+
+        Ok(SystemRepairResult {
+            action,
+            success,
+            reboot_required,
+            output: capped,
+            duration_ms: start.elapsed().as_millis() as u64,
+            completed_at: Utc::now().to_rfc3339(),
         })
     }
 }

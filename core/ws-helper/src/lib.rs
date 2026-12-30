@@ -103,5 +103,63 @@ mod tests {
             }
         )
         .is_err());
+
+        // Helper boundary defense-in-depth checks (v0.4.0)
+        assert!(dispatch_request(
+            &p,
+            HelperRequest::UninstallProgram {
+                program_id: "hkcu:UserApp".into(),
+                quiet: false,
+            }
+        )
+        .is_err());
+
+        assert!(dispatch_request(
+            &p,
+            HelperRequest::SetStartupEnabled {
+                item_id: "hkcu:Discord".into(),
+                enabled: false,
+            }
+        )
+        .is_err());
+
+        assert!(dispatch_request(
+            &p,
+            HelperRequest::SetTweakState {
+                tweak_id: "ui_show_extensions".into(),
+                applied: true,
+            }
+        )
+        .is_err());
+
+        assert!(dispatch_request(
+            &p,
+            HelperRequest::SetServiceStartType {
+                service_name: "WinDefend".into(),
+                start_type: ServiceStartType::Disabled,
+            }
+        )
+        .is_err());
+
+        assert!(dispatch_request(
+            &p,
+            HelperRequest::UpgradeWingetPackages {
+                package_ids: vec![],
+                interactive: false,
+            }
+        )
+        .is_err());
+
+        let res = dispatch_request(
+            &p,
+            HelperRequest::DeleteLeftoverPaths {
+                paths: vec![r"C:\Users\Alice\Documents\Important".into()],
+                whitelist: vec![],
+            },
+        )
+        .expect("returns structured CleanExecutionResult");
+        assert_eq!(res["deletedFiles"], 0);
+        assert_eq!(res["skippedFiles"], 1);
+        assert!(!res["errors"].as_array().unwrap().is_empty());
     }
 }

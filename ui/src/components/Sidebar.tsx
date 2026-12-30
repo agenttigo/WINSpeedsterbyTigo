@@ -2,6 +2,7 @@ import {
   Broom,
   ClockCounterClockwise,
   Cpu,
+  FirstAidKit,
   Gauge,
   GearSix,
   HardDrive,
@@ -49,6 +50,7 @@ export function Sidebar({
   ];
 
   const systemItems: { id: NavTab; label: string; icon: typeof GearSix }[] = [
+    { id: "repair", label: dict.navRepair, icon: FirstAidKit },
     { id: "rollback", label: dict.navRollback, icon: ClockCounterClockwise },
     { id: "settings", label: dict.navSettings, icon: GearSix },
   ];

@@ -5,24 +5,76 @@ use crate::validation::{
 use chrono::Utc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tauri::State;
+use tauri::{AppHandle, Emitter, State};
 use ws_cleaner::{
-    analyze_storage as run_analyze_storage, clean_rules, delete_specific_files,
-    find_duplicates as run_find_duplicates, scan_rules,
+    analyze_storage_with_progress as run_analyze_storage_progress,
+    clean_rules_with_progress, delete_leftover_paths, delete_specific_files,
+    find_duplicates_with_progress as run_find_duplicates_progress,
+    scan_rules_with_progress,
 };
 use ws_helper::HelperRequest;
 use ws_platform::SystemProvider;
 use ws_rollback::RollbackStore;
 use ws_types::{
-    AppSettings, AppxPackageItem, CleanExecutionResult, CleanerRule, CleanerScanResult,
-    DefenderStatus, DnsPreset, DriverBackupInfo, DriverInstallResult, DriverInventorySummary,
-    DriverRepairAction, DriverUpdateItem, DuplicateScanResult, HashLookupResult, HistoryEntry,
-    PersistenceAuditResult,
-    QuarantineEntry, Recommendation, RecommendationSeverity, RestorePointInfo, SecurityScanMode,
-    SecurityScanResult, ServiceItem, ServiceProfile, ServiceStartType, SmartScanSummary,
-    StartupImpact, StartupItem, StorageAnalysisResult, SystemOverview, ThreatSeverity, TweakItem,
-    UndoPayload, WingetUpgradeItem, WingetUpgradeResult,
+    AppSettings, AppUpdateInfo, AppxPackageItem, CleanExecutionResult, CleanerRule,
+    CleanerScanResult, DefenderStatus, DnsPreset, DownloadedUpdateInfo, DriverBackupInfo,
+    DriverInstallResult, DriverInventorySummary, DriverRepairAction, DriverUpdateItem,
+    DuplicateScanResult, HashLookupResult, HistoryEntry, InstalledProgram, LeftoverItem,
+    PersistenceAuditResult, ProgramScope, ProgressEvent, QuarantineEntry, Recommendation,
+    RecommendationSeverity, RestorePointInfo, SecurityScanMode, SecurityScanResult, ServiceItem,
+    ServiceProfile, ServiceStartType, SmartScanSummary, StartupImpact, StartupItem,
+    StorageAnalysisResult, SystemOverview, SystemRepairAction, SystemRepairResult, ThreatSeverity,
+    TweakItem, UndoPayload, WingetUpgradeItem, WingetUpgradeResult,
 };
+
+fn emit_progress(
+    app: &AppHandle,
+    op: &str,
+    stage_hu: &str,
+    stage_en: &str,
+    detail: Option<String>,
+    current: Option<u64>,
+    total: Option<u64>,
+) {
+    let _ = app.emit(
+        "ws://progress",
+        ProgressEvent {
+            op: op.to_string(),
+            stage_hu: stage_hu.to_string(),
+            stage_en: stage_en.to_string(),
+            detail,
+            detail_hu: None,
+            detail_en: None,
+            current,
+            total,
+        },
+    );
+}
+
+fn emit_progress_localized(
+    app: &AppHandle,
+    op: &str,
+    stage_hu: &str,
+    stage_en: &str,
+    detail_hu: Option<String>,
+    detail_en: Option<String>,
+    current: Option<u64>,
+    total: Option<u64>,
+) {
+    let _ = app.emit(
+        "ws://progress",
+        ProgressEvent {
+            op: op.to_string(),
+            stage_hu: stage_hu.to_string(),
+            stage_en: stage_en.to_string(),
+            detail: None,
+            detail_hu,
+            detail_en,
+            current,
+            total,
+        },
+    );
+}
 
 pub struct AppState {
     pub provider: Arc<dyn SystemProvider>,
@@ -69,17 +121,34 @@ pub async fn get_cleaner_rules(state: State<'_, AppState>) -> Result<Vec<Cleaner
 }
 
 #[tauri::command]
-pub async fn scan_cleaner(state: State<'_, AppState>) -> Result<CleanerScanResult, String> {
+pub async fn scan_cleaner(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<CleanerScanResult, String> {
     let provider = state.provider.clone();
     let rules = state.rules.clone();
     let whitelist = state.rollback.load_settings().whitelist_paths;
-    tauri::async_runtime::spawn_blocking(move || scan_rules(provider.as_ref(), &rules, &whitelist))
-        .await
-        .map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || {
+        scan_rules_with_progress(provider.as_ref(), &rules, &whitelist, |cur, tot, hu, en| {
+            emit_progress_localized(
+                &app,
+                "cleaner_scan",
+                "Ideiglenes mappák és cache szabályok elemzése",
+                "Scanning temporary folders and cache rules",
+                Some(hu.to_string()),
+                Some(en.to_string()),
+                Some(cur),
+                Some(tot),
+            );
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 pub async fn execute_clean(
+    app: AppHandle,
     state: State<'_, AppState>,
     selected_ids: Vec<String>,
 ) -> Result<CleanExecutionResult, String> {
@@ -90,6 +159,15 @@ pub async fn execute_clean(
     tauri::async_runtime::spawn_blocking(move || {
         let settings = rollback.load_settings();
         if settings.auto_restore_point {
+            emit_progress(
+                &app,
+                "cleaner_exec",
+                "Automatikus visszaállítási pont létrehozása",
+                "Creating automatic System Restore Point",
+                None,
+                None,
+                None,
+            );
             let desc = format!("WINSpeedster clean {}", Utc::now().format("%Y-%m-%d %H:%M"));
             if use_elevated_helper(provider.as_ref()) {
                 let _ = ws_helper::invoke_elevated(&HelperRequest::CreateRestorePoint {
@@ -99,7 +177,24 @@ pub async fn execute_clean(
                 let _ = provider.create_restore_point(&desc);
             }
         }
-        let result = clean_rules(provider.as_ref(), &rules, &selected_ids, &settings.whitelist_paths);
+        let result = clean_rules_with_progress(
+            provider.as_ref(),
+            &rules,
+            &selected_ids,
+            &settings.whitelist_paths,
+            |cur, tot, hu, en| {
+                emit_progress_localized(
+                    &app,
+                    "cleaner_exec",
+                    "Kijelölt szabályok takarítása",
+                    "Cleaning selected rules",
+                    Some(hu.to_string()),
+                    Some(en.to_string()),
+                    Some(cur),
+                    Some(tot),
+                );
+            },
+        );
         let size_str = format_mb(result.freed_bytes);
         let _ = rollback.append_history(
             "clean",
@@ -124,28 +219,91 @@ pub async fn reset_mock_sandbox(state: State<'_, AppState>) -> Result<(), String
 }
 
 #[tauri::command]
-pub async fn run_smart_scan(state: State<'_, AppState>) -> Result<SmartScanSummary, String> {
+pub async fn run_smart_scan(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<SmartScanSummary, String> {
     let provider = state.provider.clone();
     let rollback = state.rollback.clone();
     let rules = state.rules.clone();
 
     tauri::async_runtime::spawn_blocking(move || {
+        emit_progress(
+            &app,
+            "smart_scan",
+            "Lemezek és memória ellenőrzése",
+            "Checking disks and memory",
+            None,
+            Some(1),
+            Some(6),
+        );
         let overview = provider.get_system_overview();
         let whitelist = rollback.load_settings().whitelist_paths;
-        let cleaner_scan = scan_rules(provider.as_ref(), &rules, &whitelist);
+
+        emit_progress(
+            &app,
+            "smart_scan",
+            "Ideiglenes fájlok és cache-ek vizsgálata",
+            "Scanning temporary files and caches",
+            None,
+            Some(2),
+            Some(6),
+        );
+        let cleaner_scan =
+            scan_rules_with_progress(provider.as_ref(), &rules, &whitelist, |_, _, _, _| {});
+
+        emit_progress(
+            &app,
+            "smart_scan",
+            "Visszaállítási pontok ellenőrzése",
+            "Checking System Restore Points",
+            None,
+            Some(3),
+            Some(6),
+        );
         let restore_points = provider
             .list_restore_points()
             .ok()
             .or_else(ws_platform::load_restore_points_cache)
             .unwrap_or_default();
+
+        emit_progress(
+            &app,
+            "smart_scan",
+            "Indítópult-elemek elemzése",
+            "Analyzing startup entries",
+            None,
+            Some(4),
+            Some(6),
+        );
         let startup_items = ws_optimizer::list_startup_items(provider.as_ref()).unwrap_or_default();
         let high_impact_startup_count = startup_items
             .iter()
             .filter(|i| i.enabled && i.impact == StartupImpact::High)
             .count();
+
+        emit_progress(
+            &app,
+            "smart_scan",
+            "Illesztőprogramok állapotának ellenőrzése",
+            "Checking device driver health",
+            None,
+            Some(5),
+            Some(6),
+        );
         let driver_problem_count = ws_drivers::scan_driver_inventory(provider.as_ref())
             .map(|inv| inv.problem_count)
             .unwrap_or(0);
+
+        emit_progress(
+            &app,
+            "smart_scan",
+            "Defender és perzisztencia-ellenőrzés",
+            "Checking Defender status and persistence",
+            None,
+            Some(6),
+            Some(6),
+        );
         let defender_rt_off = provider
             .get_defender_status()
             .map(|st| !st.realtime_protection)
@@ -378,19 +536,33 @@ pub async fn run_smart_scan(state: State<'_, AppState>) -> Result<SmartScanSumma
 
 #[tauri::command]
 pub async fn analyze_storage(
+    app: AppHandle,
     state: State<'_, AppState>,
     root_path: String,
 ) -> Result<StorageAnalysisResult, String> {
     let valid_path = validate_local_dir_path(&root_path)?;
     let whitelist = state.rollback.load_settings().whitelist_paths;
-    tauri::async_runtime::spawn_blocking(move || run_analyze_storage(&valid_path, &whitelist))
-        .await
-        .map_err(|e| sanitize_ipc_error(e.to_string()))?
-        .map_err(sanitize_ipc_error)
+    tauri::async_runtime::spawn_blocking(move || {
+        run_analyze_storage_progress(&valid_path, &whitelist, |cur, tot, name| {
+            emit_progress(
+                &app,
+                "storage_map",
+                "Mappastruktúra és fájlméretek elemzése",
+                "Analyzing folder sizes and file types",
+                Some(name.to_string()),
+                Some(cur),
+                Some(tot.max(1)),
+            );
+        })
+    })
+    .await
+    .map_err(|e| sanitize_ipc_error(e.to_string()))?
+    .map_err(sanitize_ipc_error)
 }
 
 #[tauri::command]
 pub async fn find_duplicates(
+    app: AppHandle,
     state: State<'_, AppState>,
     root_path: String,
     min_size_bytes: u64,
@@ -399,7 +571,9 @@ pub async fn find_duplicates(
     let clamped_min = min_size_bytes.max(1024);
     let whitelist = state.rollback.load_settings().whitelist_paths;
     tauri::async_runtime::spawn_blocking(move || {
-        run_find_duplicates(&valid_path, clamped_min, &whitelist)
+        run_find_duplicates_progress(&valid_path, clamped_min, &whitelist, |cur, tot, hu, en, detail| {
+            emit_progress(&app, "storage_dup", hu, en, detail, Some(cur), Some(tot));
+        })
     })
     .await
     .map_err(|e| sanitize_ipc_error(e.to_string()))?
@@ -1026,6 +1200,7 @@ pub async fn check_driver_updates(
 
 #[tauri::command]
 pub async fn install_driver_updates(
+    app: AppHandle,
     state: State<'_, AppState>,
     update_ids: Vec<String>,
     auto_backup: bool,
@@ -1039,6 +1214,24 @@ pub async fn install_driver_updates(
     let provider = state.provider.clone();
     let rollback = state.rollback.clone();
     tauri::async_runtime::spawn_blocking(move || {
+        emit_progress_localized(
+            &app,
+            "driver_install",
+            if auto_backup {
+                "Előzetes driver-mentés és Windows Update telepítés"
+            } else {
+                "WHQL illesztőprogramok letöltése és telepítése"
+            },
+            if auto_backup {
+                "Backing up drivers and installing Windows Update packages"
+            } else {
+                "Downloading and installing WHQL driver updates"
+            },
+            Some(format!("{} csomag", update_ids.len())),
+            Some(format!("{} package(s)", update_ids.len())),
+            Some(1),
+            Some(2),
+        );
         let res: DriverInstallResult = if use_elevated_helper(provider.as_ref()) {
             let val = ws_helper::invoke_elevated(&HelperRequest::InstallDriverUpdates {
                 update_ids: update_ids.clone(),
@@ -1050,6 +1243,15 @@ pub async fn install_driver_updates(
             ws_platform::ensure_admin_only_dir(&root)?;
             ws_drivers::install_driver_updates(provider.as_ref(), &root, &update_ids, auto_backup)?
         };
+        emit_progress(
+            &app,
+            "driver_install",
+            "Driver-telepítés befejezve",
+            "Driver installation finished",
+            None,
+            Some(2),
+            Some(2),
+        );
         if !res.installed_ids.is_empty() {
             let _ = rollback.append_history(
                 "driver_install",
@@ -1449,6 +1651,282 @@ pub async fn delete_quarantine_entry(
             provider.is_mock_mode(),
         );
         Ok(())
+    })
+    .await
+    .map_err(|e| sanitize_ipc_error(e.to_string()))?
+    .map_err(sanitize_ipc_error)
+}
+
+// --- Phase 5 (v0.4.0): Deep Uninstaller, System Repair & In-App Updater ---
+
+#[tauri::command]
+pub async fn list_installed_programs(
+    state: State<'_, AppState>,
+) -> Result<Vec<InstalledProgram>, String> {
+    let provider = state.provider.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        ws_optimizer::list_installed_programs(provider.as_ref())
+    })
+    .await
+    .map_err(|e| sanitize_ipc_error(e.to_string()))?
+    .map_err(sanitize_ipc_error)
+}
+
+#[tauri::command]
+pub async fn uninstall_program(
+    state: State<'_, AppState>,
+    program_id: String,
+    quiet: Option<bool>,
+) -> Result<String, String> {
+    if !ws_optimizer::safety::is_valid_program_id(&program_id) {
+        return Err("Invalid program identifier.".to_string());
+    }
+    let is_quiet = quiet.unwrap_or(false);
+    let provider = state.provider.clone();
+    let rollback = state.rollback.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let needs_admin = provider
+            .list_installed_programs()
+            .ok()
+            .and_then(|list| list.into_iter().find(|p| p.id == program_id))
+            .map(|p| p.scope == ProgramScope::Machine || p.requires_admin)
+            .unwrap_or(program_id.starts_with("hklm"));
+
+        let msg: String = if needs_admin && use_elevated_helper(provider.as_ref()) {
+            let val = ws_helper::invoke_elevated(&HelperRequest::UninstallProgram {
+                program_id: program_id.clone(),
+                quiet: is_quiet,
+            })?;
+            decode_helper_value(val)?
+        } else {
+            ws_optimizer::uninstall_program(provider.as_ref(), &program_id, is_quiet)?
+        };
+        let _ = rollback.append_history(
+            "program_uninstall",
+            format!("Program eltávolítva: {program_id}"),
+            format!("Uninstalled program: {program_id}"),
+            1,
+            0,
+            provider.is_mock_mode(),
+        );
+        Ok(msg)
+    })
+    .await
+    .map_err(|e| sanitize_ipc_error(e.to_string()))?
+    .map_err(sanitize_ipc_error)
+}
+
+#[tauri::command]
+pub async fn scan_program_leftovers(
+    state: State<'_, AppState>,
+    display_name: String,
+    publisher: String,
+    install_location: Option<String>,
+) -> Result<Vec<LeftoverItem>, String> {
+    let name = validate_text_label(&display_name, 200)?;
+    let pub_clean = if publisher.trim().is_empty() {
+        String::new()
+    } else {
+        publisher.trim().chars().take(200).collect()
+    };
+    let provider = state.provider.clone();
+    let whitelist = state.rollback.load_settings().whitelist_paths;
+    tauri::async_runtime::spawn_blocking(move || {
+        ws_optimizer::scan_program_leftovers(
+            provider.as_ref(),
+            &name,
+            &pub_clean,
+            install_location.as_deref(),
+            &whitelist,
+        )
+    })
+    .await
+    .map_err(|e| sanitize_ipc_error(e.to_string()))
+}
+
+#[tauri::command]
+pub async fn remove_program_leftovers(
+    state: State<'_, AppState>,
+    paths: Vec<String>,
+) -> Result<CleanExecutionResult, String> {
+    validate_batch_len(&paths, 50)?;
+    let mut canonical_paths = Vec::with_capacity(paths.len());
+    for raw in &paths {
+        let canon = validate_local_existing_path(raw)?;
+        canonical_paths.push(canon.to_string_lossy().to_string());
+    }
+    let provider = state.provider.clone();
+    let rollback = state.rollback.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let whitelist = rollback.load_settings().whitelist_paths;
+        let program_data = provider
+            .expand_env_path("%PROGRAMDATA%")
+            .map(|p| std::fs::canonicalize(&p).unwrap_or(p));
+        let mut machine_paths = Vec::new();
+        let mut user_paths = Vec::new();
+        for cp in canonical_paths {
+            let p = std::path::PathBuf::from(&cp);
+            let is_machine = program_data
+                .as_ref()
+                .map(|pd| p.starts_with(pd))
+                .unwrap_or(false);
+            if is_machine {
+                machine_paths.push(cp);
+            } else {
+                user_paths.push(cp);
+            }
+        }
+
+        let mut total_deleted = 0u64;
+        let mut total_freed = 0u64;
+        let mut total_skipped = 0u64;
+        let mut errors = Vec::new();
+        let mut duration_ms = 0u64;
+
+        if !user_paths.is_empty() {
+            let user_res = delete_leftover_paths(&user_paths, &whitelist);
+            total_deleted += user_res.deleted_files;
+            total_freed += user_res.freed_bytes;
+            total_skipped += user_res.skipped_files;
+            errors.extend(user_res.errors);
+            duration_ms += user_res.duration_ms;
+        }
+        if !machine_paths.is_empty() {
+            let m_res: CleanExecutionResult = if use_elevated_helper(provider.as_ref()) {
+                let val = ws_helper::invoke_elevated(&HelperRequest::DeleteLeftoverPaths {
+                    paths: machine_paths,
+                    whitelist: whitelist.clone(),
+                })?;
+                decode_helper_value(val)?
+            } else {
+                delete_leftover_paths(&machine_paths, &whitelist)
+            };
+            total_deleted += m_res.deleted_files;
+            total_freed += m_res.freed_bytes;
+            total_skipped += m_res.skipped_files;
+            errors.extend(m_res.errors);
+            duration_ms += m_res.duration_ms;
+        }
+
+        let result = CleanExecutionResult {
+            deleted_files: total_deleted,
+            freed_bytes: total_freed,
+            skipped_files: total_skipped,
+            errors,
+            outcomes: Vec::new(),
+            duration_ms,
+            completed_at: Utc::now().to_rfc3339(),
+        };
+        if result.deleted_files > 0 {
+            let size_str = format_mb(result.freed_bytes);
+            let _ = rollback.append_history(
+                "leftover_clean",
+                format!(
+                    "Program-maradékok törölve: {} fájl ({})",
+                    result.deleted_files, size_str
+                ),
+                format!(
+                    "Removed program leftovers: {} files ({})",
+                    result.deleted_files, size_str
+                ),
+                result.deleted_files,
+                result.freed_bytes,
+                provider.is_mock_mode(),
+            );
+        }
+        Ok(result)
+    })
+    .await
+    .map_err(|e| sanitize_ipc_error(e.to_string()))?
+    .map_err(sanitize_ipc_error)
+}
+
+#[tauri::command]
+pub async fn run_system_repair(
+    state: State<'_, AppState>,
+    action: SystemRepairAction,
+) -> Result<SystemRepairResult, String> {
+    let provider = state.provider.clone();
+    let rollback = state.rollback.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let res: SystemRepairResult = if use_elevated_helper(provider.as_ref()) {
+            let val = ws_helper::invoke_elevated(&HelperRequest::RunSystemRepair { action })?;
+            decode_helper_value(val)?
+        } else {
+            ws_optimizer::run_system_repair(provider.as_ref(), action)?
+        };
+        let (hu, en) = match action {
+            SystemRepairAction::SfcScannow => (
+                "Rendszerfájl-ellenőrzés futtatva (sfc /scannow)",
+                "Ran System File Checker (sfc /scannow)",
+            ),
+            SystemRepairAction::DismRestoreHealth => (
+                "Windows rendszerkép javítás futtatva (DISM)",
+                "Ran Windows image repair (DISM /RestoreHealth)",
+            ),
+            SystemRepairAction::NetworkReset => (
+                "Hálózati verem alaphelyzetbe állítva (Winsock + IP + DNS)",
+                "Reset network stack (Winsock + IP + DNS)",
+            ),
+            SystemRepairAction::SsdTrim => (
+                "SSD optimalizálás (TRIM) futtatva",
+                "Ran SSD optimization (ReTrim)",
+            ),
+        };
+        let _ = rollback.append_history(
+            "system_repair",
+            hu.to_string(),
+            en.to_string(),
+            1,
+            0,
+            provider.is_mock_mode(),
+        );
+        Ok(res)
+    })
+    .await
+    .map_err(|e| sanitize_ipc_error(e.to_string()))?
+    .map_err(sanitize_ipc_error)
+}
+
+#[tauri::command]
+pub async fn check_app_update(state: State<'_, AppState>) -> Result<AppUpdateInfo, String> {
+    let current = env!("CARGO_PKG_VERSION").to_string();
+    let is_mock = state.provider.is_mock_mode();
+    tauri::async_runtime::spawn_blocking(move || {
+        if is_mock {
+            return Ok(AppUpdateInfo {
+                current_version: current.clone(),
+                latest_version: current,
+                update_available: false,
+                release_url: "https://github.com/agenttigo/WINSpeedsterbyTigo/releases".to_string(),
+                installer_name: None,
+                installer_url: None,
+                checksums_url: None,
+                release_notes: "Mock dev mode: GitHub release check skipped.".to_string(),
+                published_at: None,
+                is_mock: true,
+            });
+        }
+        crate::updater::check_for_update(&current)
+    })
+    .await
+    .map_err(|e| sanitize_ipc_error(e.to_string()))?
+    .map_err(sanitize_ipc_error)
+}
+
+#[tauri::command]
+pub async fn download_and_launch_update(
+    state: State<'_, AppState>,
+    expected_version: String,
+    launch: Option<bool>,
+) -> Result<DownloadedUpdateInfo, String> {
+    if state.provider.is_mock_mode() {
+        return Err("Update downloads are disabled in mock dev mode.".to_string());
+    }
+    let current = env!("CARGO_PKG_VERSION").to_string();
+    let should_launch = launch.unwrap_or(true);
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::updater::download_and_verify_update(&current, &expected_version, should_launch)
     })
     .await
     .map_err(|e| sanitize_ipc_error(e.to_string()))?

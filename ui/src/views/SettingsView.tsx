@@ -1,6 +1,9 @@
 import { useId, useState } from "react";
 import {
+  ArrowSquareOut,
+  ArrowsClockwise,
   CheckCircle,
+  DownloadSimple,
   Eye,
   EyeSlash,
   FloppyDisk,
@@ -9,19 +12,24 @@ import {
   Trash,
 } from "@phosphor-icons/react";
 import tigerMark from "../assets/tiger-mark.png";
+import { ConfirmModal } from "../components/ConfirmModal";
+import { CopyButton } from "../components/ui/Controls";
 import { GlassSwitch } from "../components/ui/GlassSwitch";
-import { PageHeader } from "../components/ui/Primitives";
+import { InlineBanner } from "../components/ui/InlineBanner";
+import { LoadingActivityBar, PageHeader } from "../components/ui/Primitives";
 import { SegmentedControl } from "../components/ui/SegmentedControl";
 import { useToast } from "../components/ui/ToastProvider";
 import { api } from "../lib/api";
+import { formatDateTime, safeHttpsUrl } from "../lib/format";
 import type { Dict } from "../lib/i18n";
-import type { AppSettings, Lang, Theme } from "../lib/types";
+import type { AppSettings, AppUpdateInfo, Lang, Theme } from "../lib/types";
 
 interface SettingsViewProps {
   settings: AppSettings;
   appVersion: string;
   onSave: (next: AppSettings) => Promise<void>;
   onRefreshSettings: () => Promise<void>;
+  lang: Lang;
   dict: Dict;
 }
 
@@ -30,19 +38,62 @@ export function SettingsView({
   appVersion,
   onSave,
   onRefreshSettings,
+  lang,
   dict,
 }: SettingsViewProps) {
   const [newPath, setNewPath] = useState("");
   const [vtKey, setVtKey] = useState("");
   const [showVtKey, setShowVtKey] = useState(false);
   const [savingKey, setSavingKey] = useState(false);
+  const [updateInfo, setUpdateInfo] = useState<AppUpdateInfo | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [downloadingUpdate, setDownloadingUpdate] = useState(false);
+  const [confirmUpdateOpen, setConfirmUpdateOpen] = useState(false);
+  const [updateError, setUpdateError] = useState<string | null>(null);
   const vtTitleId = useId();
   const vtDescId = useId();
   const { pushToast } = useToast();
 
+  const handleCheckUpdate = async () => {
+    setCheckingUpdate(true);
+    setUpdateError(null);
+    try {
+      const info = await api.checkAppUpdate();
+      setUpdateInfo(info);
+    } catch (e) {
+      setUpdateError(String(e));
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
+
+  const handleInstallUpdate = async () => {
+    if (!updateInfo) return;
+    setDownloadingUpdate(true);
+    setUpdateError(null);
+    try {
+      const res = await api.downloadAndLaunchUpdate(updateInfo.latestVersion, true);
+      setConfirmUpdateOpen(false);
+      pushToast({
+        title: res.launched ? dict.updLaunchedToast : dict.updVerifiedToast,
+        detail: `SHA-256: ${res.sha256.slice(0, 12)}...`,
+        tone: "success",
+      });
+    } catch (e) {
+      setUpdateError(String(e));
+      setConfirmUpdateOpen(false);
+    } finally {
+      setDownloadingUpdate(false);
+    }
+  };
+
   const commit = async (next: AppSettings) => {
-    await onSave(next);
-    pushToast({ title: dict.savedToast, tone: "success", durationMs: 2600 });
+    try {
+      await onSave(next);
+      pushToast({ title: dict.savedToast, tone: "success", durationMs: 2600 });
+    } catch (e) {
+      pushToast({ title: String(e), tone: "error" });
+    }
   };
 
   const addWhitelist = async (raw?: string) => {
@@ -60,8 +111,12 @@ export function SettingsView({
   };
 
   const pickWhitelistFolder = async () => {
-    const picked = await api.pickFolder(dict.whitelistTitle);
-    if (picked) await addWhitelist(picked);
+    try {
+      const picked = await api.pickFolder(dict.whitelistTitle);
+      if (picked) await addWhitelist(picked);
+    } catch (e) {
+      pushToast({ title: String(e), tone: "error" });
+    }
   };
 
   const removeWhitelist = async (target: string) => {
@@ -245,7 +300,7 @@ export function SettingsView({
             </p>
           </div>
           {settings.hasVirustotalApiKey && (
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-1 text-[11.5px] font-semibold text-emerald-700 dark:text-emerald-300">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--ws-glass-border)] bg-[var(--ws-active-bg)] px-2.5 py-1 text-[11.5px] font-semibold text-[var(--ws-active-ink)]">
               <CheckCircle size={13} weight="fill" aria-hidden="true" />
               {dict.secVtKeyStored}
             </span>
@@ -303,6 +358,141 @@ export function SettingsView({
         </div>
       </section>
 
+      {/* App Updates (GitHub Releases + SHA-256 Verification) */}
+      <section className="glass-panel space-y-4 rounded-[var(--ws-radius-card)] p-6">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="text-[14.5px] font-semibold text-[var(--ws-ink)]">
+              {dict.updTitle}
+            </h2>
+            <p className="mt-0.5 text-[12.5px] text-[var(--ws-ink-muted)]">
+              {dict.updDesc} (v{appVersion})
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={handleCheckUpdate}
+            disabled={checkingUpdate || downloadingUpdate}
+            aria-busy={checkingUpdate}
+            className="btn-ghost inline-flex items-center gap-1.5 px-3.5 py-2 text-[12.5px] font-semibold"
+          >
+            <ArrowsClockwise
+              size={14}
+              aria-hidden="true"
+              className={checkingUpdate ? "motion-safe:animate-spin" : ""}
+            />
+            {dict.updCheckBtn}
+          </button>
+        </div>
+
+        {checkingUpdate && (
+          <LoadingActivityBar
+            variant="compact"
+            tone="obsidian"
+            title={dict.updCheckingLabel}
+          />
+        )}
+
+        {downloadingUpdate && (
+          <LoadingActivityBar
+            variant="compact"
+            tone="crimson"
+            title={dict.updDownloadingLabel}
+          />
+        )}
+
+        {updateError && (
+          <InlineBanner
+            tone="error"
+            body={updateError}
+            onDismiss={() => setUpdateError(null)}
+            dismissLabel={dict.close}
+          />
+        )}
+
+        {updateInfo && !checkingUpdate && (
+          <div className="glass-subtle space-y-3 rounded-[14px] p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-[13.5px] font-semibold text-[var(--ws-ink)]">
+                <CheckCircle
+                  size={16}
+                  weight="duotone"
+                  aria-hidden="true"
+                  className={
+                    updateInfo.updateAvailable
+                      ? "text-[var(--ws-red)]"
+                      : "text-[var(--ws-ink)]"
+                  }
+                />
+                <span>
+                  {updateInfo.updateAvailable
+                    ? `${dict.updAvailableLabel}: v${updateInfo.latestVersion}`
+                    : `${dict.updUpToDateLabel} (v${updateInfo.latestVersion})`}
+                </span>
+              </div>
+              {updateInfo.publishedAt && (
+                <span className="tabular-nums text-[11.5px] text-[var(--ws-ink-muted)]">
+                  {formatDateTime(updateInfo.publishedAt, lang)}
+                </span>
+              )}
+            </div>
+
+            {updateInfo.releaseNotes && (
+              <pre
+                tabIndex={0}
+                aria-label={dict.changelogTitle}
+                className="max-h-36 overflow-auto whitespace-pre-wrap rounded-[10px] border border-[var(--ws-glass-border)] bg-[var(--ws-panel-solid)] px-3 py-2 font-sans text-[12px] leading-[1.5] text-[var(--ws-ink-secondary)] focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--ws-red)]"
+              >
+                {updateInfo.releaseNotes}
+              </pre>
+            )}
+
+            {updateInfo.updateAvailable && !updateInfo.installerUrl && (
+              <p className="text-[12px] text-[var(--ws-ink-muted)]">
+                {dict.updNoInstallerNote}
+              </p>
+            )}
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              {updateInfo.updateAvailable && updateInfo.installerUrl && (
+                <button
+                  type="button"
+                  disabled={downloadingUpdate}
+                  onClick={() => setConfirmUpdateOpen(true)}
+                  className="btn-red inline-flex items-center gap-1.5 px-4 py-2 text-[12.5px] font-semibold"
+                >
+                  <DownloadSimple size={14} aria-hidden="true" />
+                  {dict.updDownloadBtn}
+                </button>
+              )}
+              {(() => {
+                const safeUrl = safeHttpsUrl(updateInfo.releaseUrl);
+                if (!safeUrl) return null;
+                return (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <a
+                      href={safeUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn-ghost inline-flex items-center gap-1.5 px-3.5 py-2 text-[12.5px] font-semibold"
+                    >
+                      <ArrowSquareOut size={14} aria-hidden="true" />
+                      {dict.updOpenReleaseBtn}
+                    </a>
+                    <CopyButton
+                      text={safeUrl}
+                      label={dict.drvCopyUrlBtn}
+                      copiedLabel={dict.drvCopiedMsg}
+                      ariaLabel={`${dict.drvCopyUrlBtn}: ${dict.updOpenReleaseBtn}`}
+                    />
+                  </div>
+                );
+              })()}
+            </div>
+          </div>
+        )}
+      </section>
+
       {/* About & What's New */}
       <section className="glass-panel space-y-4 rounded-[var(--ws-radius-card)] p-6">
         <div className="flex items-center gap-4">
@@ -336,6 +526,26 @@ export function SettingsView({
           </ul>
         </div>
       </section>
+
+      <ConfirmModal
+        open={confirmUpdateOpen}
+        title={dict.updConfirmTitle}
+        body={dict.updConfirmBody}
+        highlights={
+          updateInfo
+            ? [
+                `v${updateInfo.currentVersion} → v${updateInfo.latestVersion}`,
+                updateInfo.installerName ?? "x64-setup.exe",
+              ]
+            : []
+        }
+        confirmLabel={dict.updDownloadBtn}
+        cancelLabel={dict.cancel}
+        onConfirm={handleInstallUpdate}
+        onCancel={() => setConfirmUpdateOpen(false)}
+        busy={downloadingUpdate}
+        busyLabel={dict.updDownloadingLabel}
+      />
     </div>
   );
 }

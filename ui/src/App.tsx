@@ -16,6 +16,7 @@ import { CleanerView } from "./views/CleanerView";
 import { DashboardView } from "./views/DashboardView";
 import { DriversView } from "./views/DriversView";
 import { OptimizerView } from "./views/OptimizerView";
+import { RepairView } from "./views/RepairView";
 import { RollbackView } from "./views/RollbackView";
 import { SecurityView } from "./views/SecurityView";
 import { SettingsView } from "./views/SettingsView";
@@ -28,6 +29,7 @@ const TAB_ORDER: NavTab[] = [
   "optimizer",
   "drivers",
   "security",
+  "repair",
   "rollback",
   "settings",
 ];
@@ -52,14 +54,15 @@ function AppShell() {
   const [restorePoints, setRestorePoints] = useState<RestorePointInfo[]>([]);
   const [rollbackLoading, setRollbackLoading] = useState(true);
   const [scanningSmart, setScanningSmart] = useState(false);
-  const { pushToast } = useToast();
+  const { pushToast, setCloseLabel } = useToast();
 
   const dict = getDict(settings.language);
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", settings.theme);
     document.documentElement.lang = settings.language;
-  }, [settings.theme, settings.language]);
+    setCloseLabel(dict.close);
+  }, [settings.theme, settings.language, dict.close, setCloseLabel]);
 
   const navigate = useCallback((tab: NavTab) => {
     setActiveTab(tab);
@@ -110,7 +113,12 @@ function AppShell() {
   }, []);
 
   useEffect(() => {
-    api.getSettings().then((s) => setSettings(s));
+    api
+      .getSettings()
+      .then((s) => setSettings(s))
+      .catch(() => {
+        // Keep defaults on transient settings read error
+      });
     refreshOverview();
     refreshRollback();
     const timer = window.setInterval(refreshOverview, 2500);
@@ -181,7 +189,7 @@ function AppShell() {
         theme={settings.theme}
         onToggleTheme={handleToggleTheme}
         isMockMode={overview?.isMockMode ?? false}
-        appVersion={overview?.appVersion ?? "0.3.0"}
+        appVersion={overview?.appVersion ?? "0.4.0"}
         overviewLoaded={overviewLoaded}
         dict={dict}
       />
@@ -219,7 +227,11 @@ function AppShell() {
 
         {visitedTabs.has("storage") && (
           <div className={paneClass("storage")}>
-            <StorageView onFilesDeleted={refreshRollback} dict={dict} />
+            <StorageView
+              onFilesDeleted={refreshRollback}
+              lang={settings.language}
+              dict={dict}
+            />
           </div>
         )}
 
@@ -256,6 +268,16 @@ function AppShell() {
           </div>
         )}
 
+        {visitedTabs.has("repair") && (
+          <div className={paneClass("repair")}>
+            <RepairView
+              isElevated={canRunAdmin}
+              onChanged={refreshRollback}
+              dict={dict}
+            />
+          </div>
+        )}
+
         {visitedTabs.has("rollback") && (
           <div className={paneClass("rollback")}>
             <RollbackView
@@ -276,9 +298,10 @@ function AppShell() {
           <div className={paneClass("settings")}>
             <SettingsView
               settings={settings}
-              appVersion={overview?.appVersion ?? "0.3.0"}
+              appVersion={overview?.appVersion ?? "0.4.0"}
               onSave={handleSaveSettings}
               onRefreshSettings={refreshSettings}
+              lang={settings.language}
               dict={dict}
             />
           </div>

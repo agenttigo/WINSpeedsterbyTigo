@@ -18,6 +18,7 @@ import { SegmentedControl } from "../components/ui/SegmentedControl";
 import { useToast } from "../components/ui/ToastProvider";
 import { api } from "../lib/api";
 import { formatBytes } from "../lib/format";
+import { useProgressEvent } from "../lib/useProgressEvent";
 import type { Dict } from "../lib/i18n";
 import type {
   CleanExecutionResult,
@@ -56,6 +57,8 @@ export function CleanerView({
   const [error, setError] = useState<string | null>(null);
   const appliedScanAt = useRef<string | null>(null);
   const { pushToast } = useToast();
+  const scanProgress = useProgressEvent("cleaner_scan", scanning);
+  const cleanProgress = useProgressEvent("cleaner_exec", cleaning);
 
   // Sync default-enabled selection whenever a fresh scan arrives (including from Smart Scan)
   useEffect(() => {
@@ -358,7 +361,18 @@ export function CleanerView({
         <SkeletonList
           count={6}
           activity={{
-            title: dict.progressCleanerScan,
+            title: scanProgress
+              ? lang === "hu"
+                ? scanProgress.stageHu
+                : scanProgress.stageEn
+              : dict.progressCleanerScan,
+            detail: scanProgress
+              ? (lang === "hu" ? scanProgress.detailHu : scanProgress.detailEn) ??
+                scanProgress.detail ??
+                undefined
+              : undefined,
+            current: scanProgress?.current ?? undefined,
+            total: scanProgress?.total ?? undefined,
             longWaitHint: dict.progressCleanerScanHint,
             tone: "crimson",
           }}
@@ -517,7 +531,22 @@ export function CleanerView({
         onConfirm={executeClean}
         onCancel={() => setConfirmOpen(false)}
         busy={cleaning}
-        busyLabel={dict.progressCleanerExec}
+        busyLabel={
+          cleanProgress
+            ? lang === "hu"
+              ? cleanProgress.stageHu
+              : cleanProgress.stageEn
+            : dict.progressCleanerExec
+        }
+        busyDetail={
+          cleanProgress
+            ? (lang === "hu" ? cleanProgress.detailHu : cleanProgress.detailEn) ??
+              cleanProgress.detail ??
+              undefined
+            : undefined
+        }
+        busyCurrent={cleanProgress?.current ?? undefined}
+        busyTotal={cleanProgress?.total ?? undefined}
         busyHint={dict.progressCleanerExecHint}
       />
     </div>

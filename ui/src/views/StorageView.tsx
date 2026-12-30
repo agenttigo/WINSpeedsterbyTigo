@@ -16,11 +16,13 @@ import { SegmentedControl } from "../components/ui/SegmentedControl";
 import { useToast } from "../components/ui/ToastProvider";
 import { api } from "../lib/api";
 import { formatBytes, shortPath } from "../lib/format";
+import { useProgressEvent } from "../lib/useProgressEvent";
 import type { Dict } from "../lib/i18n";
-import type { DuplicateScanResult, StorageAnalysisResult } from "../lib/types";
+import type { DuplicateScanResult, Lang, StorageAnalysisResult } from "../lib/types";
 
 interface StorageViewProps {
   onFilesDeleted: () => void;
+  lang: Lang;
   dict: Dict;
 }
 
@@ -43,7 +45,7 @@ function parentOf(path: string): string | null {
   return normalized.slice(0, idx);
 }
 
-export function StorageView({ onFilesDeleted, dict }: StorageViewProps) {
+export function StorageView({ onFilesDeleted, lang, dict }: StorageViewProps) {
   const [subTab, setSubTab] = useState<SubTab>("map");
   const [roots, setRoots] = useState<string[]>([]);
   const [rootPath, setRootPath] = useState("");
@@ -56,12 +58,19 @@ export function StorageView({ onFilesDeleted, dict }: StorageViewProps) {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { pushToast } = useToast();
+  const mapProgress = useProgressEvent("storage_map", busy && subTab === "map");
+  const dupProgress = useProgressEvent("storage_dup", busy && subTab === "duplicates");
 
   useEffect(() => {
-    api.getDefaultScanRoots().then((list) => {
-      setRoots(list);
-      if (list.length > 0 && !rootPath) setRootPath(list[0]);
-    });
+    api
+      .getDefaultScanRoots()
+      .then((list) => {
+        setRoots(list);
+        if (list.length > 0 && !rootPath) setRootPath(list[0]);
+      })
+      .catch(() => {
+        // Ignore transient default-root read errors
+      });
   }, []);
 
   const handlePickFolder = async () => {
@@ -176,6 +185,7 @@ export function StorageView({ onFilesDeleted, dict }: StorageViewProps) {
         actions={
           <SegmentedControl<SubTab>
             mode="tablist"
+            idPrefix="stg"
             floating
             ariaLabel={dict.storageTitle}
             value={subTab}
@@ -288,13 +298,24 @@ export function StorageView({ onFilesDeleted, dict }: StorageViewProps) {
       )}
 
       {/* Disk Map */}
-      {subTab === "map" &&
-        (busy ? (
+      {subTab === "map" && (
+        <div
+          role="tabpanel"
+          id="stg-panel-map"
+          aria-labelledby="stg-tab-map"
+        >
+        {busy ? (
           <SkeletonList
             count={5}
             activity={{
-              title: dict.progressStorageMap,
-              detail: rootPath,
+              title: mapProgress
+                ? lang === "hu"
+                  ? mapProgress.stageHu
+                  : mapProgress.stageEn
+                : dict.progressStorageMap,
+              detail: mapProgress?.detail ?? rootPath,
+              current: mapProgress?.current ?? undefined,
+              total: mapProgress?.total ?? undefined,
               longWaitHint: dict.progressStorageMapHint,
               tone: "crimson",
             }}
@@ -506,16 +527,29 @@ export function StorageView({ onFilesDeleted, dict }: StorageViewProps) {
               </div>
             </div>
           </div>
-        ))}
+        )}
+        </div>
+      )}
 
       {/* Duplicates */}
-      {subTab === "duplicates" &&
-        (busy ? (
+      {subTab === "duplicates" && (
+        <div
+          role="tabpanel"
+          id="stg-panel-duplicates"
+          aria-labelledby="stg-tab-duplicates"
+        >
+        {busy ? (
           <SkeletonList
             count={4}
             activity={{
-              title: dict.progressStorageDup,
-              detail: rootPath,
+              title: dupProgress
+                ? lang === "hu"
+                  ? dupProgress.stageHu
+                  : dupProgress.stageEn
+                : dict.progressStorageDup,
+              detail: dupProgress?.detail ?? rootPath,
+              current: dupProgress?.current ?? undefined,
+              total: dupProgress?.total ?? undefined,
               longWaitHint: dict.progressStorageDupHint,
               tone: "crimson",
             }}
@@ -621,7 +655,9 @@ export function StorageView({ onFilesDeleted, dict }: StorageViewProps) {
               ))}
             </div>
           </div>
-        ))}
+        )}
+        </div>
+      )}
 
       <ConfirmModal
         open={confirmOpen}

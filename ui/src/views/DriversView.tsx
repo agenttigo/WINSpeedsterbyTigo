@@ -31,6 +31,7 @@ import { SegmentedControl } from "../components/ui/SegmentedControl";
 import { useToast } from "../components/ui/ToastProvider";
 import { api } from "../lib/api";
 import { formatBytes, formatDateTime, safeHttpsUrl } from "../lib/format";
+import { useProgressEvent } from "../lib/useProgressEvent";
 import type { Dict } from "../lib/i18n";
 import type {
   DriverBackupInfo,
@@ -80,6 +81,7 @@ export function DriversView({
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const { pushToast } = useToast();
+  const installProgress = useProgressEvent("driver_install", busy === "install");
 
   const loadInventory = useCallback(async () => {
     setBusy("inventory");
@@ -118,6 +120,7 @@ export function DriversView({
       setBackupsLoaded(true);
     } catch (e) {
       setError(String(e));
+      setBackupsLoaded(true);
     }
   }, []);
 
@@ -293,6 +296,7 @@ export function DriversView({
         actions={
           <SegmentedControl<DrvSubTab>
             mode="tablist"
+            idPrefix="drv"
             floating
             ariaLabel={dict.drvTitle}
             value={subTab}
@@ -352,7 +356,12 @@ export function DriversView({
 
       {/* INVENTORY TAB */}
       {subTab === "inventory" && (
-        <div className="space-y-4">
+        <div
+          role="tabpanel"
+          id="drv-panel-inventory"
+          aria-labelledby="drv-tab-inventory"
+          className="space-y-4"
+        >
           {(inventory?.problemCount ?? 0) > 0 && (
             <InlineBanner
               tone="warning"
@@ -771,7 +780,12 @@ export function DriversView({
 
       {/* UPDATES TAB */}
       {subTab === "updates" && (
-        <div className="space-y-4">
+        <div
+          role="tabpanel"
+          id="drv-panel-updates"
+          aria-labelledby="drv-tab-updates"
+          className="space-y-4"
+        >
           <div className="glass-panel flex flex-wrap items-center justify-between gap-3 rounded-[var(--ws-radius-card)] p-4">
             <div className="inline-flex items-center gap-2.5 text-[13px] font-semibold text-[var(--ws-ink)]">
               <GlassSwitch
@@ -812,7 +826,24 @@ export function DriversView({
             <LoadingActivityBar
               variant="panel"
               tone="crimson"
-              title={dict.progressDrvInstall}
+              title={
+                installProgress
+                  ? lang === "hu"
+                    ? installProgress.stageHu
+                    : installProgress.stageEn
+                  : dict.progressDrvInstall
+              }
+              detail={
+                installProgress
+                  ? (lang === "hu"
+                      ? installProgress.detailHu
+                      : installProgress.detailEn) ??
+                    installProgress.detail ??
+                    undefined
+                  : undefined
+              }
+              current={installProgress?.current ?? undefined}
+              total={installProgress?.total ?? undefined}
               longWaitHint={dict.progressDrvInstallHint}
             />
           )}
@@ -957,7 +988,12 @@ export function DriversView({
 
       {/* BACKUPS TAB */}
       {subTab === "backups" && (
-        <div className="space-y-4">
+        <div
+          role="tabpanel"
+          id="drv-panel-backups"
+          aria-labelledby="drv-tab-backups"
+          className="space-y-4"
+        >
           <div className="glass-panel flex flex-wrap items-center justify-between gap-3 rounded-[var(--ws-radius-card)] p-4">
             <input
               type="text"

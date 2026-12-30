@@ -1,4 +1,5 @@
 pub mod commands;
+mod updater;
 mod validation;
 
 use commands::AppState;
@@ -101,6 +102,14 @@ pub fn run() {
             commands::list_quarantine,
             commands::restore_quarantine_entry,
             commands::delete_quarantine_entry,
+            // Phase 5 (v0.4.0): Deep Uninstaller, System Repair & In-App Updater
+            commands::list_installed_programs,
+            commands::uninstall_program,
+            commands::scan_program_leftovers,
+            commands::remove_program_leftovers,
+            commands::run_system_repair,
+            commands::check_app_update,
+            commands::download_and_launch_update,
         ])
         .run(tauri::generate_context!())
         .expect("error while running WINSpeedster");

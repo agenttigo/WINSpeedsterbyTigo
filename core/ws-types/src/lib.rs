@@ -721,3 +721,97 @@ pub struct QuarantineEntry {
     pub reason: String,
     pub quarantined_at: String,
 }
+
+// --- Phase 5 (v0.4.0): Real-Time Progress, In-App Updater, Deep Uninstaller & System Repair ---
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProgressEvent {
+    pub op: String,
+    pub stage_hu: String,
+    pub stage_en: String,
+    pub detail: Option<String>,
+    #[serde(default)]
+    pub detail_hu: Option<String>,
+    #[serde(default)]
+    pub detail_en: Option<String>,
+    pub current: Option<u64>,
+    pub total: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppUpdateInfo {
+    pub current_version: String,
+    pub latest_version: String,
+    pub update_available: bool,
+    pub release_url: String,
+    pub installer_name: Option<String>,
+    pub installer_url: Option<String>,
+    pub checksums_url: Option<String>,
+    pub release_notes: String,
+    pub published_at: Option<String>,
+    pub is_mock: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DownloadedUpdateInfo {
+    pub version: String,
+    pub installer_path: String,
+    pub sha256: String,
+    pub verified_checksum: bool,
+    pub launched: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ProgramScope {
+    Machine,
+    User,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstalledProgram {
+    pub id: String,
+    pub display_name: String,
+    pub publisher: String,
+    pub version: String,
+    pub install_date: String,
+    pub estimated_size_kb: u64,
+    pub install_location: Option<String>,
+    pub scope: ProgramScope,
+    pub has_quiet_uninstall: bool,
+    pub requires_admin: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LeftoverItem {
+    pub path: String,
+    pub name: String,
+    pub size_bytes: u64,
+    pub file_count: u64,
+    pub location_kind: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SystemRepairAction {
+    SfcScannow,
+    DismRestoreHealth,
+    NetworkReset,
+    SsdTrim,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SystemRepairResult {
+    pub action: SystemRepairAction,
+    pub success: bool,
+    pub reboot_required: bool,
+    pub output: String,
+    pub duration_ms: u64,
+    pub completed_at: String,
+}
