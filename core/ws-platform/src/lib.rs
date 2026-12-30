@@ -65,7 +65,7 @@ pub trait SystemProvider: Send + Sync {
     fn list_winget_upgrades(&self) -> Result<Vec<WingetUpgradeItem>, String> {
         Ok(Vec::new())
     }
-    fn upgrade_winget_package(&self, _package_id: &str) -> Result<String, String> {
+    fn upgrade_winget_package(&self, _package_id: &str, _interactive: bool) -> Result<String, String> {
         Err("Not supported on this provider".to_string())
     }
 
@@ -317,6 +317,113 @@ pub fn json_string_list(v: &serde_json::Value, key: &str) -> Vec<String> {
     }
 }
 
+/// Returns the shared restore-points cache path.
+/// On Windows, this sits inside `%PROGRAMDATA%\WINSpeedster\` (Admin full control, Authenticated Users read-only)
+/// so the non-elevated `asInvoker` GUI can display restore points without triggering an unsolicited UAC prompt.
+pub fn restore_points_cache_path() -> PathBuf {
+    #[cfg(windows)]
+    {
+        let base = std::env::var("PROGRAMDATA")
+            .ok()
+            .filter(|v| {
+                let b = v.as_bytes();
+                b.len() >= 3
+                    && b[0].is_ascii_alphabetic()
+                    && b[1] == b':'
+                    && (b[2] == b'\\' || b[2] == b'/')
+                    && !v.contains('\0')
+            })
+            .unwrap_or_else(|| r"C:\ProgramData".to_string());
+        PathBuf::from(base)
+            .join("WINSpeedster")
+            .join("restore_points_cache.json")
+    }
+    #[cfg(not(windows))]
+    {
+        std::env::temp_dir().join("winspeedster_dev_restore_points_cache.json")
+    }
+}
+
+/// Reads the cached restore points list from disk, rejecting symlinks and oversized files.
+pub fn load_restore_points_cache() -> Option<Vec<RestorePointInfo>> {
+    const MAX_CACHE_BYTES: u64 = 512 * 1024;
+    let path = restore_points_cache_path();
+    let meta = std::fs::symlink_metadata(&path).ok()?;
+    if meta.file_type().is_symlink() || !meta.is_file() || meta.len() > MAX_CACHE_BYTES {
+        return None;
+    }
+    let raw = std::fs::read_to_string(&path).ok()?;
+    serde_json::from_str::<Vec<RestorePointInfo>>(&raw).ok()
+}
+
+/// Atomically writes the restore points cache inside the protected Admin-ACL directory.
+pub fn save_restore_points_cache(items: &[RestorePointInfo]) -> Result<(), String> {
+    let path = restore_points_cache_path();
+    let parent = path
+        .parent()
+        .ok_or_else(|| "Invalid restore points cache path.".to_string())?;
+    ensure_admin_only_dir(parent)?;
+    let json = serde_json::to_string_pretty(items)
+        .map_err(|e| format!("Failed to serialize restore points cache: {e}"))?;
+    let tmp = parent.join("restore_points_cache.json.tmp");
+    std::fs::write(&tmp, json.as_bytes())
+        .map_err(|e| format!("Failed to write restore points cache temp file: {e}"))?;
+    #[cfg(windows)]
+    if path.exists() {
+        let _ = std::fs::remove_file(&path);
+    }
+    std::fs::rename(&tmp, &path)
+        .map_err(|e| format!("Failed to finalize restore points cache: {e}"))?;
+    Ok(())
+}
+
+/// Strips progress spinner noise, block bars, and Microsoft license boilerplate from winget output.
+/// Keeps the final meaningful lines (up to 6 lines / 420 chars) so installer exit codes and log paths stay clear.
+pub fn sanitize_winget_output(raw: &str) -> String {
+    const MAX_LINES: usize = 6;
+    const MAX_CHARS: usize = 420;
+
+    let mut lines: Vec<String> = Vec::new();
+    for part in raw.split(['\r', '\n']) {
+        let trimmed = part.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        // Drop single-char spinner ticks
+        if matches!(trimmed, "-" | "\\" | "|" | "/") {
+            continue;
+        }
+        // Drop block progress bars (e.g. "████████░░░░ 12.4 MB / 45.0 MB")
+        if trimmed
+            .chars()
+            .any(|c| matches!(c, '█' | '▓' | '▒' | '░'))
+        {
+            continue;
+        }
+        let lower = trimmed.to_ascii_lowercase();
+        if lower.contains("this application is licensed to you by its owner")
+            || lower.contains("microsoft is not responsible for")
+        {
+            continue;
+        }
+        if lines.last().map(|l| l.as_str()) == Some(trimmed) {
+            continue;
+        }
+        lines.push(trimmed.to_string());
+    }
+
+    if lines.len() > MAX_LINES {
+        lines = lines.split_off(lines.len() - MAX_LINES);
+    }
+    let joined = lines.join(" | ");
+    if joined.chars().count() > MAX_CHARS {
+        let skip = joined.chars().count() - MAX_CHARS;
+        format!("...{}", joined.chars().skip(skip).collect::<String>())
+    } else {
+        joined
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -340,5 +447,47 @@ mod tests {
         assert_eq!(json_string_list(&obj, "single"), vec!["only-one"]);
         assert_eq!(json_string_list(&obj, "list"), vec!["x", "y"]);
         assert!(json_string_list(&obj, "missing").is_empty());
+    }
+
+    #[test]
+    fn restore_points_cache_round_trip() {
+        let sample = vec![RestorePointInfo {
+            sequence_number: 42,
+            description: "WINSpeedster test point".to_string(),
+            created_at: "2026-12-30T10:00:00Z".to_string(),
+            restore_point_type: "MODIFY_SETTINGS".to_string(),
+            is_mock: false,
+        }];
+        save_restore_points_cache(&sample).expect("save cache");
+        let loaded = load_restore_points_cache().expect("load cache");
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].sequence_number, 42);
+        assert_eq!(loaded[0].description, "WINSpeedster test point");
+        let _ = std::fs::remove_file(restore_points_cache_path());
+    }
+
+    #[test]
+    fn sanitize_winget_output_cleans_spinner_and_boilerplate() {
+        let raw = "\
+   -\r\
+   \\\r\
+   |\r\
+Found PDF24 Creator [geeksoftwareGmbH.PDF24Creator] Version 11.36.1\r\n\
+This application is licensed to you by its owner.\r\n\
+Microsoft is not responsible for, nor does it grant any licenses to, third-party packages.\r\n\
+Downloading https://download.pdf24.org/pdf24-creator-11.36.1-x64.exe\r\n\
+  ████████████░░░░░░ 12.4 MB / 45.0 MB\r\n\
+Successfully verified installer hash\r\n\
+Starting package install...\r\n\
+Installer failed with exit code: 1\r\n\
+Installer failed with exit code: 1\r\n\
+Installer log is available at: C:\\Users\\test\\pdf24.log";
+        let cleaned = sanitize_winget_output(raw);
+        assert!(!cleaned.contains("licensed to you"));
+        assert!(!cleaned.contains("Microsoft is not responsible"));
+        assert!(!cleaned.contains('█'));
+        assert!(cleaned.contains("Installer failed with exit code: 1"));
+        assert!(cleaned.contains("pdf24.log"));
+        assert_eq!(cleaned.matches("Installer failed with exit code: 1").count(), 1);
     }
 }

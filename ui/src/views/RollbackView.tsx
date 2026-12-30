@@ -1,6 +1,7 @@
 import { useState } from "react";
 import {
   ArrowCounterClockwise,
+  ArrowsClockwise,
   ClockCounterClockwise,
   Plus,
   ShieldCheck,
@@ -8,7 +9,11 @@ import {
 } from "@phosphor-icons/react";
 import { ConfirmModal } from "../components/ConfirmModal";
 import { InlineBanner } from "../components/ui/InlineBanner";
-import { PageHeader } from "../components/ui/Primitives";
+import {
+  LoadingActivityBar,
+  PageHeader,
+  SkeletonList,
+} from "../components/ui/Primitives";
 import { useToast } from "../components/ui/ToastProvider";
 import { api } from "../lib/api";
 import { formatDateTime } from "../lib/format";
@@ -18,7 +23,10 @@ import type { HistoryEntry, Lang, RestorePointInfo } from "../lib/types";
 interface RollbackViewProps {
   restorePoints: RestorePointInfo[];
   history: HistoryEntry[];
+  loading: boolean;
   isElevated: boolean;
+  isDirectElevated: boolean;
+  onRestorePointsChange: (pts: RestorePointInfo[]) => void;
   onRefresh: () => Promise<void>;
   lang: Lang;
   dict: Dict;
@@ -27,18 +35,36 @@ interface RollbackViewProps {
 export function RollbackView({
   restorePoints,
   history,
+  loading,
   isElevated,
+  isDirectElevated,
+  onRestorePointsChange,
   onRefresh,
   lang,
   dict,
 }: RollbackViewProps) {
   const [description, setDescription] = useState("");
   const [creating, setCreating] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [undoingId, setUndoingId] = useState<string | null>(null);
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const [clearing, setClearing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { pushToast } = useToast();
+
+  const handleRefreshPoints = async () => {
+    setRefreshing(true);
+    setError(null);
+    try {
+      const pts = await api.listRestorePoints(true);
+      onRestorePointsChange(pts);
+      pushToast({ title: dict.rpRefreshedToast, tone: "info", durationMs: 2400 });
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setRefreshing(false);
+    }
+  };
 
   const handleUndo = async (entry: HistoryEntry) => {
     setUndoingId(entry.id);
@@ -127,8 +153,23 @@ export function RollbackView({
             />
             <button
               type="button"
+              onClick={handleRefreshPoints}
+              disabled={refreshing || creating || !isElevated}
+              aria-busy={refreshing}
+              className="btn-ghost inline-flex items-center gap-1.5 px-3 py-1.5 text-[12.5px] font-semibold"
+            >
+              <ArrowsClockwise
+                size={14}
+                aria-hidden="true"
+                className={refreshing ? "motion-safe:animate-spin" : ""}
+              />
+              {isDirectElevated ? dict.refreshRpBtn : dict.refreshRpUacBtn}
+            </button>
+            <button
+              type="button"
               onClick={handleCreate}
-              disabled={creating || !isElevated}
+              disabled={creating || refreshing || !isElevated}
+              aria-busy={creating}
               className="btn-dark inline-flex items-center gap-1.5 px-3.5 py-1.5 text-[12.5px] font-semibold"
             >
               <Plus size={14} aria-hidden="true" />
@@ -137,10 +178,31 @@ export function RollbackView({
           </div>
         </div>
 
-        {restorePoints.length === 0 ? (
-          <p className="py-6 text-center text-[13px] text-[var(--ws-ink-muted)]">
-            {dict.noRestorePoints}
-          </p>
+        {creating && (
+          <LoadingActivityBar
+            variant="compact"
+            tone="crimson"
+            title={dict.progressRpCreate}
+            longWaitHint={dict.progressRpCreateHint}
+          />
+        )}
+
+        {loading || refreshing ? (
+          <SkeletonList
+            count={3}
+            activity={{ title: dict.progressRpLoad, tone: "obsidian" }}
+          />
+        ) : restorePoints.length === 0 ? (
+          <div className="space-y-2 py-5 text-center">
+            <p className="text-[13px] text-[var(--ws-ink-muted)]">
+              {dict.noRestorePoints}
+            </p>
+            {!isDirectElevated && isElevated && (
+              <p className="mx-auto max-w-lg text-[12px] text-[var(--ws-ink-secondary)]">
+                {dict.rpCacheHint}
+              </p>
+            )}
+          </div>
         ) : (
           <div className="divide-y divide-[var(--ws-glass-border)] rounded-[14px] border border-[var(--ws-glass-border)] bg-[var(--ws-subtle-bg)]">
             {restorePoints.map((rp) => (
@@ -193,6 +255,14 @@ export function RollbackView({
             </button>
           )}
         </div>
+
+        {undoingId !== null && (
+          <LoadingActivityBar
+            variant="compact"
+            tone="crimson"
+            title={dict.progressUndo}
+          />
+        )}
 
         {history.length === 0 ? (
           <p className="py-8 text-center text-[13px] text-[var(--ws-ink-muted)]">

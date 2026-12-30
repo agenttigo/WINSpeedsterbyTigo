@@ -51,14 +51,16 @@ export function HealthRing({ score, label, scanning = false }: HealthRingProps) 
       ? "var(--ws-ink-secondary)"
       : "var(--ws-red)";
 
+  const isActiveMeter = !scanning && score !== null;
+
   return (
     <div
       className="relative flex h-[148px] w-[148px] shrink-0 items-center justify-center"
-      role={score !== null ? "meter" : "status"}
-      aria-label={label}
-      aria-valuemin={score !== null ? 0 : undefined}
-      aria-valuemax={score !== null ? 100 : undefined}
-      aria-valuenow={score !== null ? clamped : undefined}
+      role={isActiveMeter ? "meter" : "status"}
+      aria-label={scanning ? `${label} (...)` : label}
+      aria-valuemin={isActiveMeter ? 0 : undefined}
+      aria-valuemax={isActiveMeter ? 100 : undefined}
+      aria-valuenow={isActiveMeter ? clamped : undefined}
     >
       <svg width={size} height={size} className="-rotate-90" aria-hidden="true">
         <circle

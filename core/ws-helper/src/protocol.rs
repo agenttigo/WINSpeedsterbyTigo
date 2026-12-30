@@ -4,6 +4,7 @@ use ws_types::{DnsPreset, DriverRepairAction, ServiceProfile, ServiceStartType};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase")]
 pub enum HelperRequest {
+    ListRestorePoints,
     CreateRestorePoint {
         description: String,
     },
@@ -24,6 +25,10 @@ pub enum HelperRequest {
     },
     SetDnsPreset {
         preset: DnsPreset,
+    },
+    UpgradeWingetPackages {
+        package_ids: Vec<String>,
+        interactive: bool,
     },
     InstallDriverUpdates {
         update_ids: Vec<String>,

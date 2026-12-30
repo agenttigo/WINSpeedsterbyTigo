@@ -200,6 +200,7 @@ pub fn list_winget_upgrades(
 pub fn upgrade_winget_packages(
     provider: &dyn SystemProvider,
     package_ids: &[String],
+    interactive: bool,
 ) -> Result<WingetUpgradeResult, String> {
     let start = Instant::now();
     let mut updated_ids = Vec::new();
@@ -213,7 +214,7 @@ pub fn upgrade_winget_packages(
     }
 
     for id in package_ids {
-        match provider.upgrade_winget_package(id) {
+        match provider.upgrade_winget_package(id, interactive) {
             Ok(out) => {
                 updated_ids.push(id.clone());
                 if !out.trim().is_empty() {
@@ -296,6 +297,7 @@ mod tests {
         services: Mutex<HashMap<String, ServiceStartType>>,
         dns: Mutex<DnsPreset>,
         removed_pkgs: Mutex<Vec<String>>,
+        winget_calls: Mutex<Vec<(String, bool)>>,
     }
 
     impl FakeProvider {
@@ -317,6 +319,7 @@ mod tests {
                 services: Mutex::new(services),
                 dns: Mutex::new(DnsPreset::Dhcp),
                 removed_pkgs: Mutex::new(Vec::new()),
+                winget_calls: Mutex::new(Vec::new()),
             }
         }
     }
@@ -412,6 +415,17 @@ mod tests {
                 .push(package_name.to_string());
             Ok(())
         }
+        fn upgrade_winget_package(&self, package_id: &str, interactive: bool) -> Result<String, String> {
+            self.winget_calls
+                .lock()
+                .unwrap()
+                .push((package_id.to_string(), interactive));
+            Ok(if interactive {
+                "Updated interactively".to_string()
+            } else {
+                "Updated silently".to_string()
+            })
+        }
     }
 
     #[test]
@@ -504,8 +518,17 @@ mod tests {
         assert!(apply_undo(&p, &protected_undo).is_err());
 
         // Winget leading-dash flag injection rejection
-        assert!(upgrade_winget_packages(&p, &["--all".into()]).is_err());
-        assert!(upgrade_winget_packages(&p, &["-s msstore".into()]).is_err());
+        assert!(upgrade_winget_packages(&p, &["--all".into()], false).is_err());
+        assert!(upgrade_winget_packages(&p, &["-s msstore".into()], false).is_err());
+
+        // Interactive flag forwarding
+        let res = upgrade_winget_packages(&p, &["geeksoftwareGmbH.PDF24Creator".into()], true)
+            .expect("interactive upgrade ok");
+        assert_eq!(res.updated_ids, vec!["geeksoftwareGmbH.PDF24Creator"]);
+        assert_eq!(
+            *p.winget_calls.lock().unwrap(),
+            vec![("geeksoftwareGmbH.PDF24Creator".to_string(), true)]
+        );
 
         // Startup wildcard rejection
         assert!(set_startup_enabled(&p, "task:\\*", false).is_err());

@@ -995,7 +995,7 @@ impl SystemProvider for MockWindowsProvider {
         Ok(self.load_optimizer_state().winget_upgrades)
     }
 
-    fn upgrade_winget_package(&self, package_id: &str) -> Result<String, String> {
+    fn upgrade_winget_package(&self, package_id: &str, interactive: bool) -> Result<String, String> {
         let mut state = self.load_optimizer_state();
         let before = state.winget_upgrades.len();
         state
@@ -1005,7 +1005,11 @@ impl SystemProvider for MockWindowsProvider {
             return Err(format!("Upgrade not found: {package_id}"));
         }
         self.save_optimizer_state(&state)?;
-        Ok(format!("Simulated upgrade completed for {package_id}."))
+        if interactive {
+            Ok(format!("Simulated interactive installer launched for {package_id}."))
+        } else {
+            Ok(format!("Simulated upgrade completed for {package_id}."))
+        }
     }
 
     fn list_drivers(&self) -> Result<Vec<DriverItem>, String> {

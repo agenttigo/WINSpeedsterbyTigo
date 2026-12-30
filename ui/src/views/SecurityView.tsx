@@ -360,7 +360,25 @@ export function SecurityView({ onChanged, lang, dict }: SecurityViewProps) {
           </div>
 
           {busy === "scan" ? (
-            <SkeletonList count={4} />
+            <SkeletonList
+              count={4}
+              activity={{
+                title:
+                  mode === "quick"
+                    ? dict.progressSecQuick
+                    : mode === "customFolder"
+                    ? dict.progressSecCustom
+                    : dict.progressSecDefender,
+                detail: mode === "customFolder" ? customPath : undefined,
+                longWaitHint:
+                  mode === "quick"
+                    ? dict.progressSecQuickHint
+                    : mode === "customFolder"
+                    ? dict.progressSecCustomHint
+                    : dict.progressSecDefenderHint,
+                tone: "crimson",
+              }}
+            />
           ) : (
             scanResult && (
               <div className="space-y-3" role="status" aria-live="polite">
@@ -467,7 +485,10 @@ export function SecurityView({ onChanged, lang, dict }: SecurityViewProps) {
           </div>
 
           {!defender || busy === "audit" ? (
-            <SkeletonList count={4} />
+            <SkeletonList
+              count={4}
+              activity={{ title: dict.progressSecAudit, tone: "obsidian" }}
+            />
           ) : (
             <>
               <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
@@ -602,7 +623,10 @@ export function SecurityView({ onChanged, lang, dict }: SecurityViewProps) {
       {/* QUARANTINE TAB */}
       {subTab === "quarantine" &&
         (!quarantineLoaded ? (
-          <SkeletonList count={3} />
+          <SkeletonList
+            count={3}
+            activity={{ title: dict.secTabQuarantine, tone: "obsidian" }}
+          />
         ) : quarantine.length === 0 ? (
           <EmptyState icon={Archive} title={dict.secNoQuarantine} />
         ) : (
@@ -696,6 +720,13 @@ export function SecurityView({ onChanged, lang, dict }: SecurityViewProps) {
             </p>
           </div>
 
+          {busy === "hash" && (
+            <SkeletonList
+              count={1}
+              activity={{ title: dict.progressSecHash, tone: "obsidian" }}
+            />
+          )}
+
           {hashResult && (
             <div
               role="status"
@@ -770,6 +801,7 @@ export function SecurityView({ onChanged, lang, dict }: SecurityViewProps) {
         onConfirm={handleQuarantine}
         onCancel={() => setQuarantineTarget(null)}
         busy={busy === "quarantine"}
+        busyLabel={dict.secQuarantineBtn}
       />
 
       <ConfirmModal
@@ -782,6 +814,7 @@ export function SecurityView({ onChanged, lang, dict }: SecurityViewProps) {
         onConfirm={handleDeleteQuarantine}
         onCancel={() => setDeleteTarget(null)}
         busy={busy === "q_delete"}
+        busyLabel={dict.secDeletePermBtn}
       />
     </div>
   );

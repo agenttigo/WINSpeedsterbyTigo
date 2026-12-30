@@ -1,5 +1,11 @@
 import type { ComponentType, ReactNode } from "react";
 import type { IconProps } from "@phosphor-icons/react";
+import {
+  LoadingActivityBar,
+  type LoadingActivityBarProps,
+} from "./LoadingActivityBar";
+
+export { LoadingActivityBar, type LoadingActivityBarProps };
 
 export function PageHeader({
   title,
@@ -27,24 +33,36 @@ export function PageHeader({
   );
 }
 
-export function SkeletonList({ count = 4 }: { count?: number }) {
+export function SkeletonList({
+  count = 4,
+  activity,
+}: {
+  count?: number;
+  activity?: Omit<LoadingActivityBarProps, "variant">;
+}) {
   return (
     <div
-      className="glass-panel overflow-hidden rounded-[var(--ws-radius-card)] divide-y divide-[var(--ws-glass-border)]"
+      className="glass-panel overflow-hidden rounded-[var(--ws-radius-card)]"
       aria-busy="true"
     >
-      {Array.from({ length: count }).map((_, i) => (
-        <div key={i} className="flex items-center justify-between gap-4 px-5 py-4">
-          <div className="flex min-w-0 flex-1 items-center gap-3.5">
-            <div className="ws-skeleton h-5 w-5 rounded-[6px]" />
-            <div className="min-w-0 flex-1 space-y-2">
-              <div className="ws-skeleton h-3.5 w-2/5 rounded" />
-              <div className="ws-skeleton h-2.5 w-3/5 rounded" />
+      {activity && <LoadingActivityBar variant="embedded" {...activity} />}
+      <div
+        aria-hidden="true"
+        className="divide-y divide-[var(--ws-glass-border)]"
+      >
+        {Array.from({ length: count }).map((_, i) => (
+          <div key={i} className="flex items-center justify-between gap-4 px-5 py-4">
+            <div className="flex min-w-0 flex-1 items-center gap-3.5">
+              <div className="ws-skeleton h-5 w-5 rounded-[6px]" />
+              <div className="min-w-0 flex-1 space-y-2">
+                <div className="ws-skeleton h-3.5 w-2/5 rounded" />
+                <div className="ws-skeleton h-2.5 w-3/5 rounded" />
+              </div>
             </div>
+            <div className="ws-skeleton h-4 w-16 rounded" />
           </div>
-          <div className="ws-skeleton h-4 w-16 rounded" />
-        </div>
-      ))}
+        ))}
+      </div>
     </div>
   );
 }

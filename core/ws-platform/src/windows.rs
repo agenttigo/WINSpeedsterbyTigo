@@ -154,21 +154,32 @@ impl WindowsProvider {
                 .join("Microsoft")
                 .join("WindowsApps")
                 .join("winget.exe");
-            if candidate.is_file() {
+            // App Execution Aliases are reparse points; symlink_metadata detects them reliably.
+            if std::fs::symlink_metadata(&candidate).is_ok() {
                 return Ok(candidate);
             }
         }
         if let Ok(pf) = env::var("ProgramFiles") {
             let apps = PathBuf::from(pf).join("WindowsApps");
             if let Ok(entries) = std::fs::read_dir(apps) {
-                for entry in entries.flatten() {
-                    let name = entry.file_name().to_string_lossy().to_string();
-                    if name.starts_with("Microsoft.DesktopAppInstaller_") {
-                        let candidate = entry.path().join("winget.exe");
-                        if candidate.is_file() {
-                            return Ok(candidate);
+                let mut candidates: Vec<(String, PathBuf)> = entries
+                    .flatten()
+                    .filter_map(|entry| {
+                        let name = entry.file_name().to_string_lossy().to_string();
+                        if !name.starts_with("Microsoft.DesktopAppInstaller_") {
+                            return None;
                         }
-                    }
+                        let exe = entry.path().join("winget.exe");
+                        if std::fs::symlink_metadata(&exe).is_ok() {
+                            Some((name, exe))
+                        } else {
+                            None
+                        }
+                    })
+                    .collect();
+                candidates.sort_by(|a, b| b.0.cmp(&a.0));
+                if let Some((_, exe)) = candidates.into_iter().next() {
+                    return Ok(exe);
                 }
             }
         }
@@ -348,7 +359,16 @@ impl SystemProvider for WindowsProvider {
 
     fn list_restore_points(&self) -> Result<Vec<RestorePointInfo>, String> {
         let script = r#"
-$pts = Get-ComputerRestorePoint -ErrorAction Stop | Sort-Object SequenceNumber -Descending | Select-Object SequenceNumber, Description, CreationTime, RestorePointType
+$pts = Get-ComputerRestorePoint -ErrorAction Stop | Sort-Object SequenceNumber -Descending | ForEach-Object {
+  $iso = ''
+  try { $iso = $_.ConvertToDateTime($_.CreationTime).ToString('o') } catch { $iso = [string]$_.CreationTime }
+  [PSCustomObject]@{
+    SequenceNumber = $_.SequenceNumber
+    Description = $_.Description
+    CreationTime = $iso
+    RestorePointType = $_.RestorePointType
+  }
+}
 if ($null -eq $pts) { '[]' } else { ConvertTo-Json -InputObject @($pts) -Compress }
 "#;
         let out = Self::ps_command(script)?;
@@ -386,6 +406,7 @@ if ($null -eq $pts) { '[]' } else { ConvertTo-Json -InputObject @($pts) -Compres
                 is_mock: false,
             });
         }
+        let _ = crate::save_restore_points_cache(&items);
         Ok(items)
     }
 
@@ -397,10 +418,32 @@ if ($null -eq $pts) { '[]' } else { ConvertTo-Json -InputObject @($pts) -Compres
         if clean.is_empty() || clean.chars().count() > 128 || clean.chars().any(|c| c.is_control()) {
             return Err("Invalid restore point description.".to_string());
         }
-        let script = "Checkpoint-Computer -Description $env:WS_RP_DESC -RestorePointType 'MODIFY_SETTINGS' -ErrorAction Stop";
-        Self::ps_command_with_env(script, &[("WS_RP_DESC", clean)])?;
+        let before_max_seq = self
+            .list_restore_points()
+            .ok()
+            .and_then(|v| v.first().map(|p| p.sequence_number))
+            .unwrap_or(0);
+        let script = r#"
+$wsWarn = $null
+Checkpoint-Computer -Description $env:WS_RP_DESC -RestorePointType 'MODIFY_SETTINGS' -ErrorAction Stop -WarningVariable wsWarn -WarningAction SilentlyContinue
+if ($wsWarn) { Write-Output ($wsWarn -join '; ') }
+"#;
+        let warn_out = Self::ps_command_with_env(script, &[("WS_RP_DESC", clean)])?;
+        let warn_trimmed = warn_out.trim();
+        let after = self.list_restore_points().unwrap_or_default();
+        if let Some(created) = after.iter().find(|p| p.sequence_number > before_max_seq) {
+            return Ok(created.clone());
+        }
+        if !warn_trimmed.is_empty() {
+            return Err(format!(
+                "Windows skipped creating a new restore point (existing points cached): {warn_trimmed}"
+            ));
+        }
+        if let Some(existing) = after.iter().find(|p| p.description == clean) {
+            return Ok(existing.clone());
+        }
         Ok(RestorePointInfo {
-            sequence_number: 0,
+            sequence_number: before_max_seq,
             description: clean.to_string(),
             created_at: Utc::now().to_rfc3339(),
             restore_point_type: "MODIFY_SETTINGS".to_string(),
@@ -937,31 +980,47 @@ if ($null -eq $pkgs) { '[]' } else { ConvertTo-Json -InputObject @($pkgs) -Compr
         Ok(items)
     }
 
-    fn upgrade_winget_package(&self, package_id: &str) -> Result<String, String> {
+    fn upgrade_winget_package(&self, package_id: &str, interactive: bool) -> Result<String, String> {
         if !Self::is_valid_winget_id(package_id) {
             return Err("Invalid winget package identifier.".to_string());
         }
         let exe = Self::winget_exe()?;
-        let output = Command::new(exe)
-            .args([
-                "upgrade",
-                "--id",
-                package_id,
-                "--exact",
-                "--silent",
-                "--accept-package-agreements",
-                "--accept-source-agreements",
-                "--disable-interactivity",
-            ])
-            .creation_flags(CREATE_NO_WINDOW)
+        let mut cmd = Command::new(exe);
+        cmd.args([
+            "upgrade",
+            "--id",
+            package_id,
+            "--exact",
+            "--accept-package-agreements",
+            "--accept-source-agreements",
+        ]);
+        if interactive {
+            cmd.arg("--interactive");
+        } else {
+            cmd.args(["--silent", "--disable-interactivity"]);
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        let output = cmd
             .output()
             .map_err(|e| format!("Failed to run winget: {e}"))?;
-        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        let clean_out = crate::sanitize_winget_output(&String::from_utf8_lossy(&output.stdout));
         if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-            return Err(if stderr.is_empty() { stdout } else { stderr });
+            let clean_err = crate::sanitize_winget_output(&String::from_utf8_lossy(&output.stderr));
+            let msg = if !clean_err.is_empty() && !clean_out.is_empty() {
+                format!("{clean_out} | {clean_err}")
+            } else if !clean_err.is_empty() {
+                clean_err
+            } else if !clean_out.is_empty() {
+                clean_out
+            } else {
+                format!(
+                    "winget exited with status {}",
+                    output.status.code().unwrap_or(-1)
+                )
+            };
+            return Err(msg);
         }
-        Ok(stdout)
+        Ok(clean_out)
     }
 
     fn list_drivers(&self) -> Result<Vec<DriverItem>, String> {

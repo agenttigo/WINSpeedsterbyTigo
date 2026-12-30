@@ -89,9 +89,15 @@ pub async fn execute_clean(
 
     tauri::async_runtime::spawn_blocking(move || {
         let settings = rollback.load_settings();
-        if settings.auto_restore_point && provider.is_elevated() {
+        if settings.auto_restore_point {
             let desc = format!("WINSpeedster clean {}", Utc::now().format("%Y-%m-%d %H:%M"));
-            let _ = provider.create_restore_point(&desc);
+            if use_elevated_helper(provider.as_ref()) {
+                let _ = ws_helper::invoke_elevated(&HelperRequest::CreateRestorePoint {
+                    description: desc,
+                });
+            } else if provider.is_elevated() {
+                let _ = provider.create_restore_point(&desc);
+            }
         }
         let result = clean_rules(provider.as_ref(), &rules, &selected_ids, &settings.whitelist_paths);
         let size_str = format_mb(result.freed_bytes);
@@ -127,7 +133,11 @@ pub async fn run_smart_scan(state: State<'_, AppState>) -> Result<SmartScanSumma
         let overview = provider.get_system_overview();
         let whitelist = rollback.load_settings().whitelist_paths;
         let cleaner_scan = scan_rules(provider.as_ref(), &rules, &whitelist);
-        let restore_points = provider.list_restore_points().unwrap_or_default();
+        let restore_points = provider
+            .list_restore_points()
+            .ok()
+            .or_else(ws_platform::load_restore_points_cache)
+            .unwrap_or_default();
         let startup_items = ws_optimizer::list_startup_items(provider.as_ref()).unwrap_or_default();
         let high_impact_startup_count = startup_items
             .iter()
@@ -445,11 +455,28 @@ pub async fn clear_history(state: State<'_, AppState>) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn list_restore_points(state: State<'_, AppState>) -> Result<Vec<RestorePointInfo>, String> {
+pub async fn list_restore_points(
+    state: State<'_, AppState>,
+    force_elevated: Option<bool>,
+) -> Result<Vec<RestorePointInfo>, String> {
     let provider = state.provider.clone();
-    tauri::async_runtime::spawn_blocking(move || provider.list_restore_points())
-        .await
-        .map_err(|e| e.to_string())?
+    let force = force_elevated.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || {
+        if provider.is_mock_mode() || provider.is_elevated() {
+            return provider.list_restore_points();
+        }
+        if force && use_elevated_helper(provider.as_ref()) {
+            let val = ws_helper::invoke_elevated(&HelperRequest::ListRestorePoints)?;
+            return decode_helper_value::<Vec<RestorePointInfo>>(val);
+        }
+        if let Ok(pts) = provider.list_restore_points() {
+            return Ok(pts);
+        }
+        Ok(ws_platform::load_restore_points_cache().unwrap_or_default())
+    })
+    .await
+    .map_err(|e| sanitize_ipc_error(e.to_string()))?
+    .map_err(sanitize_ipc_error)
 }
 
 #[tauri::command]
@@ -842,6 +869,7 @@ pub async fn list_winget_upgrades(
 pub async fn upgrade_winget_packages(
     state: State<'_, AppState>,
     package_ids: Vec<String>,
+    interactive: Option<bool>,
 ) -> Result<WingetUpgradeResult, String> {
     validate_batch_len(&package_ids, 50)?;
     for id in &package_ids {
@@ -849,15 +877,35 @@ pub async fn upgrade_winget_packages(
             return Err("Invalid winget package identifier.".to_string());
         }
     }
+    let is_interactive = interactive.unwrap_or(false);
     let provider = state.provider.clone();
     let rollback = state.rollback.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let res = ws_optimizer::upgrade_winget_packages(provider.as_ref(), &package_ids)?;
+        let res: WingetUpgradeResult = if use_elevated_helper(provider.as_ref()) {
+            let val = ws_helper::invoke_elevated(&HelperRequest::UpgradeWingetPackages {
+                package_ids: package_ids.clone(),
+                interactive: is_interactive,
+            })?;
+            decode_helper_value(val)?
+        } else {
+            ws_optimizer::upgrade_winget_packages(provider.as_ref(), &package_ids, is_interactive)?
+        };
         if !res.updated_ids.is_empty() {
+            let (hu, en) = if is_interactive {
+                (
+                    format!("{} alkalmazás frissítve (interaktív telepítő)", res.updated_ids.len()),
+                    format!("Updated {} apps via interactive installer", res.updated_ids.len()),
+                )
+            } else {
+                (
+                    format!("{} alkalmazás frissítve (winget)", res.updated_ids.len()),
+                    format!("Updated {} apps via winget", res.updated_ids.len()),
+                )
+            };
             let _ = rollback.append_history(
                 "winget_upgrade",
-                format!("{} alkalmazás frissítve (winget)", res.updated_ids.len()),
-                format!("Updated {} apps via winget", res.updated_ids.len()),
+                hu,
+                en,
                 res.updated_ids.len() as u64,
                 0,
                 provider.is_mock_mode(),

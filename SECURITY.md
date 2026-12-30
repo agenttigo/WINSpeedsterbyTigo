@@ -4,8 +4,9 @@
 
 | Version | Supported |
 | --- | --- |
-| 0.2.x | Yes |
-| 0.1.x | Upgrade to 0.2.x |
+| 0.3.x | Yes |
+| 0.2.x | Upgrade to 0.3.x |
+| 0.1.x | Upgrade to 0.3.x |
 
 ## Reporting a Vulnerability
 

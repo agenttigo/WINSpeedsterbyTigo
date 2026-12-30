@@ -2,6 +2,20 @@
 
 All notable changes to WINSpeedster by Tigo are listed here.
 
+## [0.3.0] - 2026-12-30
+
+### Fixed
+
+- Fixed System Restore Points disappearing after creation when the GUI runs unprivileged (`asInvoker`). Added an Admin-ACL shared cache (`%PROGRAMDATA%\WINSpeedster\restore_points_cache.json`), converted WMI `CreationTime` values to ISO-8601, captured Windows 24-hour throttle warnings from `Checkpoint-Computer`, switched rollback refresh to `Promise.allSettled`, and added an explicit UAC refresh button (`ListRestorePoints`).
+- Fixed third-party app updates (`winget`) failing with exit code 1 by routing `upgrade_winget_packages` through the admin `ws-helper.exe` broker, checking App Execution Alias reparse points with `symlink_metadata` and sorting `DesktopAppInstaller` folders newest first, and stripping progress spinners and boilerplate lines from `winget` output.
+- Fixed `HealthRing` announcing a stale score during a Smart Scan re-run by switching to `role="status"` while scanning.
+
+### Added
+
+- Added an interactive `Installer` button alongside `Update` in the App Updater tab so installers that refuse silent mode can launch visibly with administrator privileges via `winget --interactive`.
+- Added `LoadingActivityBar` (`panel`, `embedded`, and `compact` variants) with an indeterminate/determinate GPU-composited progress bar, elapsed timer kept outside `aria-live`, delayed long-wait hint, `prefers-reduced-motion` static fallback, and Windows `forced-colors` support.
+- Kept existing `SkeletonList` loaders and paired them (plus previously silent actions and `ConfirmModal` operations) with live status feedback across all seven views.
+
 ## [0.2.0] - 2026-12-30
 
 ### Fixed

@@ -21,7 +21,12 @@ import { ConfirmModal } from "../components/ConfirmModal";
 import { CopyButton, SearchInput } from "../components/ui/Controls";
 import { GlassSwitch } from "../components/ui/GlassSwitch";
 import { InlineBanner } from "../components/ui/InlineBanner";
-import { EmptyState, PageHeader, SkeletonList } from "../components/ui/Primitives";
+import {
+  EmptyState,
+  LoadingActivityBar,
+  PageHeader,
+  SkeletonList,
+} from "../components/ui/Primitives";
 import { SegmentedControl } from "../components/ui/SegmentedControl";
 import { useToast } from "../components/ui/ToastProvider";
 import { api } from "../lib/api";
@@ -483,8 +488,27 @@ export function DriversView({
             </div>
           </div>
 
+          {busy === "pnp_scan" && (
+            <LoadingActivityBar
+              variant="panel"
+              tone="crimson"
+              title={dict.progressDrvPnpScan}
+            />
+          )}
+
+          {busy?.startsWith("repair:") && (
+            <LoadingActivityBar
+              variant="panel"
+              tone="crimson"
+              title={dict.progressDrvRepair}
+            />
+          )}
+
           {busy === "inventory" || (!inventory && !error) ? (
-            <SkeletonList count={6} />
+            <SkeletonList
+              count={6}
+              activity={{ title: dict.progressDrvInventory, tone: "obsidian" }}
+            />
           ) : !inventory && error ? (
             <EmptyState
               icon={Cpu}
@@ -673,11 +697,12 @@ export function DriversView({
                                   <button
                                     type="button"
                                     disabled={!isElevated || busy !== null}
+                                    aria-busy={isRepairing}
                                     onClick={() => handleRepairDevice(d.id, "enable")}
                                     className="btn-red inline-flex items-center gap-1.5 px-3 py-1.5 text-[12px] font-semibold"
                                   >
                                     <Play size={12} weight="fill" aria-hidden="true" />
-                                    {isRepairing ? "..." : dict.drvEnableDeviceBtn}
+                                    {isRepairing ? dict.scanningBtn : dict.drvEnableDeviceBtn}
                                   </button>
                                 )}
                                 {guide.canRestartDevice && (
@@ -783,8 +808,24 @@ export function DriversView({
             </div>
           </div>
 
+          {busy === "install" && (
+            <LoadingActivityBar
+              variant="panel"
+              tone="crimson"
+              title={dict.progressDrvInstall}
+              longWaitHint={dict.progressDrvInstallHint}
+            />
+          )}
+
           {busy === "updates" || (!updatesLoaded && !error) ? (
-            <SkeletonList count={4} />
+            <SkeletonList
+              count={4}
+              activity={{
+                title: dict.progressDrvUpdates,
+                longWaitHint: dict.progressDrvUpdatesHint,
+                tone: "obsidian",
+              }}
+            />
           ) : !updatesLoaded && error ? (
             <EmptyState
               icon={DownloadSimple}
@@ -942,8 +983,20 @@ export function DriversView({
             </button>
           </div>
 
+          {busy === "backup_create" && (
+            <LoadingActivityBar
+              variant="panel"
+              tone="crimson"
+              title={dict.progressDrvBackup}
+              longWaitHint={dict.progressDrvBackupHint}
+            />
+          )}
+
           {!backupsLoaded ? (
-            <SkeletonList count={3} />
+            <SkeletonList
+              count={3}
+              activity={{ title: dict.progressDrvBackup, tone: "obsidian" }}
+            />
           ) : backups.length === 0 ? (
             <EmptyState icon={Archive} title={dict.drvNoBackups} />
           ) : (
@@ -1014,6 +1067,8 @@ export function DriversView({
         onConfirm={handleRestoreBackup}
         onCancel={() => setRestoreTarget(null)}
         busy={busy === "backup_restore"}
+        busyLabel={dict.progressDrvRestore}
+        busyHint={dict.progressDrvRestoreHint}
       />
 
       <ConfirmModal

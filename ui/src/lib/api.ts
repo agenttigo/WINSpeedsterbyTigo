@@ -66,7 +66,7 @@ const mockOverview: SystemOverview = {
   helperAvailable: true,
   isMockMode: true,
   platformLabel: "Browser UI Preview",
-  appVersion: "0.2.0",
+  appVersion: "0.3.0",
 };
 
 const mockCleanerScan: CleanerScanResult = {
@@ -259,7 +259,7 @@ export const api = {
     return invoke<void>("clear_history");
   },
 
-  async listRestorePoints(): Promise<RestorePointInfo[]> {
+  async listRestorePoints(forceElevated = false): Promise<RestorePointInfo[]> {
     if (!isTauri) {
       return [
         {
@@ -271,7 +271,7 @@ export const api = {
         },
       ];
     }
-    return invoke<RestorePointInfo[]>("list_restore_points");
+    return invoke<RestorePointInfo[]>("list_restore_points", { forceElevated });
   },
 
   async createRestorePoint(description: string): Promise<RestorePointInfo> {
@@ -414,11 +414,22 @@ export const api = {
     return invoke<WingetUpgradeItem[]>("list_winget_upgrades");
   },
 
-  async upgradeWingetPackages(packageIds: string[]): Promise<WingetUpgradeResult> {
+  async upgradeWingetPackages(
+    packageIds: string[],
+    interactive = false
+  ): Promise<WingetUpgradeResult> {
     if (!isTauri) {
-      return { updatedIds: packageIds, failed: [], output: "Preview ok", durationMs: 12 };
+      return {
+        updatedIds: packageIds,
+        failed: [],
+        output: interactive ? "Preview interactive ok" : "Preview ok",
+        durationMs: 12,
+      };
     }
-    return invoke<WingetUpgradeResult>("upgrade_winget_packages", { packageIds });
+    return invoke<WingetUpgradeResult>("upgrade_winget_packages", {
+      packageIds,
+      interactive,
+    });
   },
 
   async undoHistoryEntry(entryId: string): Promise<void> {

@@ -50,6 +50,7 @@ function AppShell() {
   const [cleanerScan, setCleanerScan] = useState<CleanerScanResult | null>(null);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [restorePoints, setRestorePoints] = useState<RestorePointInfo[]>([]);
+  const [rollbackLoading, setRollbackLoading] = useState(true);
   const [scanningSmart, setScanningSmart] = useState(false);
   const { pushToast } = useToast();
 
@@ -86,14 +87,14 @@ function AppShell() {
 
   const refreshRollback = useCallback(async () => {
     try {
-      const [hist, rps] = await Promise.all([
+      const [histRes, rpsRes] = await Promise.allSettled([
         api.getHistory(),
-        api.listRestorePoints(),
+        api.listRestorePoints(false),
       ]);
-      setHistory(hist);
-      setRestorePoints(rps);
-    } catch {
-      // Keep UI responsive when Restore Point query requires elevation
+      if (histRes.status === "fulfilled") setHistory(histRes.value);
+      if (rpsRes.status === "fulfilled") setRestorePoints(rpsRes.value);
+    } finally {
+      setRollbackLoading(false);
     }
   }, []);
 
@@ -180,7 +181,7 @@ function AppShell() {
         theme={settings.theme}
         onToggleTheme={handleToggleTheme}
         isMockMode={overview?.isMockMode ?? false}
-        appVersion={overview?.appVersion ?? "0.2.0"}
+        appVersion={overview?.appVersion ?? "0.3.0"}
         overviewLoaded={overviewLoaded}
         dict={dict}
       />
@@ -226,6 +227,7 @@ function AppShell() {
           <div className={paneClass("optimizer")}>
             <OptimizerView
               isElevated={canRunAdmin}
+              isDirectElevated={overview?.isElevated ?? false}
               onChanged={refreshRollback}
               lang={settings.language}
               dict={dict}
@@ -259,7 +261,10 @@ function AppShell() {
             <RollbackView
               restorePoints={restorePoints}
               history={history}
+              loading={rollbackLoading}
               isElevated={canRunAdmin}
+              isDirectElevated={overview?.isElevated ?? false}
+              onRestorePointsChange={setRestorePoints}
               onRefresh={refreshRollback}
               lang={settings.language}
               dict={dict}
@@ -271,7 +276,7 @@ function AppShell() {
           <div className={paneClass("settings")}>
             <SettingsView
               settings={settings}
-              appVersion={overview?.appVersion ?? "0.2.0"}
+              appVersion={overview?.appVersion ?? "0.3.0"}
               onSave={handleSaveSettings}
               onRefreshSettings={refreshSettings}
               dict={dict}

@@ -13,7 +13,7 @@ import {
   Warning,
 } from "@phosphor-icons/react";
 import { HealthRing } from "../components/HealthRing";
-import { PageHeader } from "../components/ui/Primitives";
+import { LoadingActivityBar, PageHeader } from "../components/ui/Primitives";
 import { formatBytes, formatDateTime, formatDuration } from "../lib/format";
 import type { Dict } from "../lib/i18n";
 import type {
@@ -71,6 +71,7 @@ export function DashboardView({
             type="button"
             onClick={onSmartScan}
             disabled={scanning}
+            aria-busy={scanning}
             className="btn-red inline-flex items-center gap-2 px-5 py-2.5 text-[13.5px] font-semibold"
           >
             <ArrowsClockwise
@@ -93,6 +94,15 @@ export function DashboardView({
           />
 
           <div className="min-w-0 flex-1 space-y-4">
+            {scanning && (
+              <LoadingActivityBar
+                variant="compact"
+                tone="crimson"
+                title={dict.progressSmartScan}
+                longWaitHint={dict.progressSmartScanHint}
+              />
+            )}
+
             {!smartScan ? (
               <div className="space-y-4">
                 <p className="max-w-[60ch] text-[14.5px] leading-[1.55] text-[var(--ws-ink-secondary)]">
@@ -220,9 +230,9 @@ export function DashboardView({
           </h2>
 
           {!overview ? (
-            <div className="space-y-4">
-              <div className="ws-skeleton h-14 w-full rounded-[12px]" />
-              <div className="ws-skeleton h-14 w-full rounded-[12px]" />
+            <div className="space-y-4" aria-busy="true">
+              <div className="ws-skeleton h-14 w-full rounded-[12px]" aria-hidden="true" />
+              <div className="ws-skeleton h-14 w-full rounded-[12px]" aria-hidden="true" />
             </div>
           ) : (
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -298,8 +308,8 @@ export function DashboardView({
             {dict.disksTitle}
           </h2>
           {!overview ? (
-            <div className="space-y-3">
-              <div className="ws-skeleton h-12 w-full rounded-[12px]" />
+            <div className="space-y-3" aria-busy="true">
+              <div className="ws-skeleton h-12 w-full rounded-[12px]" aria-hidden="true" />
             </div>
           ) : (
             <ul className="space-y-3">

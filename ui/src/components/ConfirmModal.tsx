@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef } from "react";
 import { Warning } from "@phosphor-icons/react";
+import { LoadingActivityBar } from "./ui/LoadingActivityBar";
 
 interface ConfirmModalProps {
   open: boolean;
@@ -12,6 +13,11 @@ interface ConfirmModalProps {
   onConfirm: () => void;
   onCancel: () => void;
   busy?: boolean;
+  busyLabel?: string;
+  busyHint?: string;
+  busyDetail?: string;
+  busyCurrent?: number;
+  busyTotal?: number;
 }
 
 const MAX_HIGHLIGHTS = 8;
@@ -27,6 +33,11 @@ export function ConfirmModal({
   onConfirm,
   onCancel,
   busy = false,
+  busyLabel,
+  busyHint,
+  busyDetail,
+  busyCurrent,
+  busyTotal,
 }: ConfirmModalProps) {
   const titleId = useId();
   const bodyId = useId();
@@ -127,6 +138,19 @@ export function ConfirmModal({
                 </li>
               )}
             </ul>
+          )}
+
+          {busy && (
+            <LoadingActivityBar
+              variant="compact"
+              tone="crimson"
+              title={busyLabel ?? confirmLabel}
+              detail={busyDetail}
+              longWaitHint={busyHint}
+              current={busyCurrent}
+              total={busyTotal}
+              className="mt-4"
+            />
           )}
 
           <div className="mt-5 flex justify-end gap-2.5">

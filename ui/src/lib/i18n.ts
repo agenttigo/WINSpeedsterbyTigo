@@ -137,6 +137,11 @@ const hu = {
   restorePointsTitle: "Rendszer-visszaállítási pontok",
   createRpPlaceholder: "Leírás (pl. Takarítás előtt)",
   createRpBtn: "Pont létrehozása",
+  refreshRpBtn: "Lista frissítése",
+  refreshRpUacBtn: "Lista frissítése (UAC)",
+  rpCacheHint:
+    "A meglévő Windows-visszaállítási pontok beolvasásához rendszergazdai jogosultság kell. Kattints a Lista frissítése (UAC) gombra, vagy hozz létre új pontot.",
+  rpRefreshedToast: "Visszaállítási pontok frissítve",
   createdRpToast: "Visszaállítási pont létrehozva",
   noRestorePoints: "Nem található visszaállítási pont.",
   historyTitle: "Műveleti előzmények",
@@ -173,9 +178,9 @@ const hu = {
     "WINSpeedster by Tigo: reklámmentes Windows karbantartó Rust és Tauri v2 alapokon.",
   changelogTitle: "Újdonságok",
   changelogItems: [
-    "Javítva a Windows Update driverlista beolvasása (PowerShell 5.1 egyelemes JSON válasz).",
-    "Hibás és problémás driverek megoldási asszisztense (hibakódok, gyártói és Microsoft Catalog linkek, pnputil javítás).",
-    "Frissítés-érzékeny magyar/angol telepítő: felismeri az új telepítést, a frissítést és a javítást.",
+    "Javítva a Windows-visszaállítási pontok listázása: Admin-ACL gyorsítótár, ISO időformátum és manuális UAC frissítés gomb.",
+    "Javítva a külső programfrissítő (winget): emelt jogú futtatás a ws-helper segítségével, tisztább hibaüzenetek és interaktív Telepítő gomb.",
+    "Információs állapotjelző sáv (LoadingActivityBar) és eltelt idő számláló a skeleton betöltők mellett minden nézetben.",
   ],
 
   // Optimizer (Phase 2)
@@ -238,10 +243,80 @@ const hu = {
   optWingetCheckBtn: "Frissítések keresése",
   optWingetUpdateAllBtn: "Mind frissítése",
   optWingetUpdateOneBtn: "Frissítés",
+  optWingetInstallerBtn: "Telepítő",
+  optWingetFailedHint:
+    "Ha a csendes frissítés sikertelen, indítsd a külső telepítőt a Telepítő gombbal.",
+  optWingetInteractiveToast: "Interaktív telepítő elindítva:",
   optWingetUpToDate: "Minden támogatott alkalmazás naprakész.",
   optWingetUpdatedMsg: "Frissített alkalmazások:",
   optRefreshBtn: "Frissítés",
   optUpdatedToast: "Beállítás frissítve",
+
+  // Live loading status messages
+  progressSmartScan:
+    "Rendszerállapot felmérése: lemezek, cache, indítópult, driverek és Defender",
+  progressSmartScanHint:
+    "A rendszermodulok lekérdezése folyamatban van. Ez általában 30 másodpercen belül kész.",
+  progressCleanerScan: "Ideiglenes mappák és böngésző-gyorsítótárak átvizsgálása",
+  progressCleanerScanHint:
+    "Nagyobb gyorsítótáraknál az elemzés tovább tarthat.",
+  progressCleanerExec: "Kijelölt ideiglenes fájlok törlése",
+  progressCleanerExecHint:
+    "A törlés után a lista automatikusan frissül.",
+  progressStorageMap: "Mappastruktúra és fájlméretek feltérképezése",
+  progressStorageMapHint:
+    "Sok fájlt tartalmazó mappáknál ez több másodpercet vehet igénybe.",
+  progressStorageDup:
+    "Duplikátumok keresése: méret szerinti csoportosítás és SHA-256 ellenőrzés",
+  progressStorageDupHint:
+    "Nagy fájlok SHA-256 ellenőrzése a lemez olvasási sebességétől függ.",
+  progressStorageDel: "Kijelölt fájlok törlése",
+  progressStartupLoad: "Indítópult-bejegyzések beolvasása",
+  progressTweaksLoad: "Rendszerbeállítások, szolgáltatások és DNS lekérdezése",
+  progressProfileApply: "Szolgáltatásprofil alkalmazása",
+  progressDnsApply: "DNS-beállítás frissítése",
+  progressAppxLoad: "Telepített AppX csomagok listázása",
+  progressAppxLoadHint: "A Windows csomaglista beolvasása folyamatban van.",
+  progressAppxRemove: "Kijelölt AppX csomagok eltávolítása",
+  progressWingetScan: "Elérhető programfrissítések keresése (winget)",
+  progressWingetScanHint:
+    "A winget csomagforrások szinkronizálása eltarthat 15-30 másodpercig.",
+  progressWingetUpgrade: "Programok frissítése (winget)",
+  progressWingetUpgradeHint:
+    "A telepítők emelt joggal futnak. A letöltés és telepítés a csomag méretétől függ.",
+  progressWingetInteractive: "Külső telepítő futtatása (winget interaktív mód)",
+  progressWingetItem: (i: number, n: number, name: string) =>
+    `Frissítés (${i} / ${n}): ${name}`,
+  progressDrvInventory: "PnP illesztőprogram-leltár beolvasása",
+  progressDrvPnpScan: "Hardvereszközök újraolvasása (PnP)",
+  progressDrvRepair: "Eszközművelet végrehajtása",
+  progressDrvUpdates: "Windows Update illesztőprogramok keresése (WHQL)",
+  progressDrvUpdatesHint:
+    "A Windows Update válaszára vár. Ez eltarthat 30-60 másodpercig.",
+  progressDrvInstall: "Illesztőprogramok telepítése (Windows Update)",
+  progressDrvInstallHint:
+    "Előzetes mentés, letöltés és telepítés zajlik. Ne zárd be az ablakot.",
+  progressDrvBackup: "Illesztőprogramok exportálása (pnputil)",
+  progressDrvBackupHint:
+    "Minden külső .inf csomag mentése 20-60 másodpercet vehet igénybe.",
+  progressDrvRestore: "Mentett illesztőprogramok visszaállítása (pnputil)",
+  progressDrvRestoreHint: "A csomagok újratelepítése folyamatban van.",
+  progressSecQuick: "Gyors biztonsági vizsgálat: Temp, Downloads és AppData",
+  progressSecQuickHint:
+    "Fájl-aláírások és heurisztikus szabályok ellenőrzése folyamatban.",
+  progressSecCustom: "Egyedi mappa biztonsági vizsgálata",
+  progressSecCustomHint:
+    "Nagy mappák teljes vizsgálata több percet is igénybe vehet.",
+  progressSecDefender: "Windows Defender gyors vizsgálat (MpCmdRun.exe)",
+  progressSecDefenderHint:
+    "A Microsoft Defender vizsgálata jellemzően 1-3 percig tart.",
+  progressSecAudit: "Defender állapot és perzisztencia-audit futtatása",
+  progressSecHash: "SHA-256 hash ellenőrzése az adatbázisban",
+  progressRpLoad: "Visszaállítási pontok és napló betöltése",
+  progressRpCreate: "Rendszer-visszaállítási pont létrehozása",
+  progressRpCreateHint:
+    "A Windows árnyékmásolat készítése 15-45 másodpercet vehet igénybe.",
+  progressUndo: "Kiválasztott módosítás visszavonása",
 
   // Drivers (Phase 3)
   drvTitle: "Driver Manager",
@@ -512,6 +587,11 @@ const en: typeof hu = {
   restorePointsTitle: "System Restore Points",
   createRpPlaceholder: "Description (e.g. Before cleanup)",
   createRpBtn: "Create point",
+  refreshRpBtn: "Refresh list",
+  refreshRpUacBtn: "Refresh list (UAC)",
+  rpCacheHint:
+    "Reading existing Windows Restore Points requires administrator access. Click Refresh list (UAC) or create a new restore point.",
+  rpRefreshedToast: "Restore points refreshed",
   createdRpToast: "Restore point created",
   noRestorePoints: "No restore points found.",
   historyTitle: "Action history",
@@ -548,9 +628,9 @@ const en: typeof hu = {
     "WINSpeedster by Tigo: ad-free Windows maintenance utility built on Rust and Tauri v2.",
   changelogTitle: "What's new",
   changelogItems: [
-    "Fixed Windows Update driver list parsing for single-element PowerShell 5.1 JSON responses.",
-    "Added a driver troubleshooting assistant with error-code fixes, vendor/Catalog links, and pnputil repair actions.",
-    "Added an upgrade-aware HU/EN installer that distinguishes clean installs, upgrades, and repairs.",
+    "Fixed Windows Restore Points visibility with an Admin-ACL read cache, ISO timestamps, and an explicit UAC refresh action.",
+    "Fixed third-party app updates (winget) by running elevated via ws-helper, sanitizing installer logs, and adding an interactive Installer button.",
+    "Added live LoadingActivityBar status bars and elapsed timers alongside skeleton loaders across all views.",
   ],
 
   // Optimizer (Phase 2)
@@ -612,10 +692,78 @@ const en: typeof hu = {
   optWingetCheckBtn: "Check updates",
   optWingetUpdateAllBtn: "Update all",
   optWingetUpdateOneBtn: "Update",
+  optWingetInstallerBtn: "Installer",
+  optWingetFailedHint:
+    "If silent update fails, launch the vendor installer with the Installer button.",
+  optWingetInteractiveToast: "Interactive installer launched:",
   optWingetUpToDate: "All supported apps are up to date.",
   optWingetUpdatedMsg: "Updated apps:",
   optRefreshBtn: "Refresh",
   optUpdatedToast: "Setting updated",
+
+  // Live loading status messages
+  progressSmartScan:
+    "Checking disks, caches, startup apps, drivers, and Defender",
+  progressSmartScanHint:
+    "Querying system modules. This usually finishes within 30 seconds.",
+  progressCleanerScan: "Scanning temporary folders and browser caches",
+  progressCleanerScanHint: "Large caches can take a little longer to scan.",
+  progressCleanerExec: "Removing selected temporary files",
+  progressCleanerExecHint:
+    "The list will refresh automatically once cleanup finishes.",
+  progressStorageMap: "Mapping folder sizes and file types",
+  progressStorageMapHint:
+    "Folders with many files can take several seconds to map.",
+  progressStorageDup:
+    "Finding duplicates: grouping by size and verifying SHA-256 hashes",
+  progressStorageDupHint:
+    "Hashing large files depends on drive read speed.",
+  progressStorageDel: "Deleting selected files",
+  progressStartupLoad: "Reading startup entries",
+  progressTweaksLoad: "Reading system tweaks, services, and DNS settings",
+  progressProfileApply: "Applying service profile",
+  progressDnsApply: "Updating DNS configuration",
+  progressAppxLoad: "Listing installed AppX packages",
+  progressAppxLoadHint: "Reading the Windows package registry.",
+  progressAppxRemove: "Removing selected AppX packages",
+  progressWingetScan: "Checking available app updates via winget",
+  progressWingetScanHint:
+    "Syncing winget sources can take 15 to 30 seconds.",
+  progressWingetUpgrade: "Updating applications via winget",
+  progressWingetUpgradeHint:
+    "Installers run elevated. Download and install time depends on package size.",
+  progressWingetInteractive: "Running vendor installer (interactive winget)",
+  progressWingetItem: (i: number, n: number, name: string) =>
+    `Updating (${i} / ${n}): ${name}`,
+  progressDrvInventory: "Reading Plug & Play driver inventory",
+  progressDrvPnpScan: "Rescanning hardware devices (PnP)",
+  progressDrvRepair: "Applying device repair action",
+  progressDrvUpdates: "Searching Windows Update for WHQL drivers",
+  progressDrvUpdatesHint:
+    "Waiting for Windows Update. This can take 30 to 60 seconds.",
+  progressDrvInstall: "Installing selected drivers via Windows Update",
+  progressDrvInstallHint:
+    "Backing up, downloading, and installing drivers. Keep this window open.",
+  progressDrvBackup: "Exporting installed drivers via pnputil",
+  progressDrvBackupHint:
+    "Exporting all third-party .inf packages can take 20 to 60 seconds.",
+  progressDrvRestore: "Restoring driver packages via pnputil",
+  progressDrvRestoreHint: "Reinstalling driver packages from backup.",
+  progressSecQuick: "Running Quick Scan: Temp, Downloads, and AppData",
+  progressSecQuickHint: "Checking file signatures and heuristic rules.",
+  progressSecCustom: "Scanning selected folder for threats",
+  progressSecCustomHint:
+    "Deep scanning large folders can take several minutes.",
+  progressSecDefender: "Running Windows Defender quick scan (MpCmdRun.exe)",
+  progressSecDefenderHint:
+    "Windows Defender scans typically take 1 to 3 minutes.",
+  progressSecAudit: "Checking Defender status and persistence locations",
+  progressSecHash: "Checking SHA-256 hash against threat database",
+  progressRpLoad: "Loading restore points and action history",
+  progressRpCreate: "Creating Windows System Restore Point",
+  progressRpCreateHint:
+    "Creating the Windows snapshot typically takes 15 to 45 seconds.",
+  progressUndo: "Reverting selected change",
 
   // Drivers (Phase 3)
   drvTitle: "Driver Manager",

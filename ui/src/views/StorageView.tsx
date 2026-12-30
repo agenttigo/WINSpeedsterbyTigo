@@ -245,6 +245,7 @@ export function StorageView({ onFilesDeleted, dict }: StorageViewProps) {
             type="button"
             onClick={() => (subTab === "map" ? runAnalysis() : runDuplicates())}
             disabled={busy || !rootPath.trim()}
+            aria-busy={busy}
             className="btn-red inline-flex items-center gap-2 px-4 py-2 text-[13px] font-semibold"
           >
             <ArrowsClockwise
@@ -289,7 +290,15 @@ export function StorageView({ onFilesDeleted, dict }: StorageViewProps) {
       {/* Disk Map */}
       {subTab === "map" &&
         (busy ? (
-          <SkeletonList count={5} />
+          <SkeletonList
+            count={5}
+            activity={{
+              title: dict.progressStorageMap,
+              detail: rootPath,
+              longWaitHint: dict.progressStorageMapHint,
+              tone: "crimson",
+            }}
+          />
         ) : !analysis ? (
           <EmptyState
             icon={HardDrive}
@@ -502,7 +511,15 @@ export function StorageView({ onFilesDeleted, dict }: StorageViewProps) {
       {/* Duplicates */}
       {subTab === "duplicates" &&
         (busy ? (
-          <SkeletonList count={4} />
+          <SkeletonList
+            count={4}
+            activity={{
+              title: dict.progressStorageDup,
+              detail: rootPath,
+              longWaitHint: dict.progressStorageDupHint,
+              tone: "crimson",
+            }}
+          />
         ) : !duplicates ? (
           <EmptyState
             icon={Copy}
@@ -617,6 +634,7 @@ export function StorageView({ onFilesDeleted, dict }: StorageViewProps) {
         onConfirm={deleteSelected}
         onCancel={() => setConfirmOpen(false)}
         busy={deleting}
+        busyLabel={dict.progressStorageDel}
       />
     </div>
   );

@@ -355,7 +355,14 @@ export function CleanerView({
 
       {/* Results list */}
       {scanning ? (
-        <SkeletonList count={6} />
+        <SkeletonList
+          count={6}
+          activity={{
+            title: dict.progressCleanerScan,
+            longWaitHint: dict.progressCleanerScanHint,
+            tone: "crimson",
+          }}
+        />
       ) : !scanResult ? (
         <EmptyState
           icon={Broom}
@@ -510,6 +517,8 @@ export function CleanerView({
         onConfirm={executeClean}
         onCancel={() => setConfirmOpen(false)}
         busy={cleaning}
+        busyLabel={dict.progressCleanerExec}
+        busyHint={dict.progressCleanerExecHint}
       />
     </div>
   );

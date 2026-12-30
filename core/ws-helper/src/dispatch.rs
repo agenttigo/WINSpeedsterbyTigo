@@ -31,9 +31,17 @@ pub fn dispatch_request(
     req: HelperRequest,
 ) -> Result<serde_json::Value, String> {
     match req {
+        HelperRequest::ListRestorePoints => {
+            let points = provider.list_restore_points()?;
+            let _ = ws_platform::save_restore_points_cache(&points);
+            serde_json::to_value(points).map_err(|e| e.to_string())
+        }
         HelperRequest::CreateRestorePoint { description } => {
             let desc = validate_label(&description, 128)?;
             let point = provider.create_restore_point(&desc)?;
+            if let Ok(points) = provider.list_restore_points() {
+                let _ = ws_platform::save_restore_points_cache(&points);
+            }
             serde_json::to_value(point).map_err(|e| e.to_string())
         }
         HelperRequest::SetStartupEnabled { item_id, enabled } => {
@@ -71,6 +79,21 @@ pub fn dispatch_request(
         HelperRequest::SetDnsPreset { preset } => {
             let undo = ws_optimizer::set_dns_preset(provider, preset)?;
             serde_json::to_value(undo).map_err(|e| e.to_string())
+        }
+        HelperRequest::UpgradeWingetPackages {
+            package_ids,
+            interactive,
+        } => {
+            if package_ids.len() > 50 {
+                return Err("Too many packages requested in a single batch.".to_string());
+            }
+            for id in &package_ids {
+                if !ws_optimizer::safety::is_valid_winget_id(id) {
+                    return Err("Invalid winget package identifier.".to_string());
+                }
+            }
+            let res = ws_optimizer::upgrade_winget_packages(provider, &package_ids, interactive)?;
+            serde_json::to_value(res).map_err(|e| e.to_string())
         }
         HelperRequest::InstallDriverUpdates {
             update_ids,
