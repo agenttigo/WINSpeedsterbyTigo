@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use ws_types::{DnsPreset, ServiceProfile, ServiceStartType};
+use ws_types::{DnsPreset, DriverRepairAction, ServiceProfile, ServiceStartType};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase")]
@@ -37,6 +37,11 @@ pub enum HelperRequest {
     },
     DeleteDriverBackup {
         backup_id: String,
+    },
+    ScanPnpDevices,
+    RepairDriverDevice {
+        device_id: String,
+        action: DriverRepairAction,
     },
     QuarantineFile {
         file_path: String,

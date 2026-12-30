@@ -103,6 +103,14 @@ pub fn dispatch_request(
             ws_drivers::delete_driver_backup(&root, &backup_id)?;
             Ok(serde_json::Value::Null)
         }
+        HelperRequest::ScanPnpDevices => {
+            let msg = ws_drivers::scan_pnp_devices(provider)?;
+            serde_json::to_value(msg).map_err(|e| e.to_string())
+        }
+        HelperRequest::RepairDriverDevice { device_id, action } => {
+            let msg = ws_drivers::repair_driver_device(provider, &device_id, action)?;
+            serde_json::to_value(msg).map_err(|e| e.to_string())
+        }
         HelperRequest::QuarantineFile {
             file_path,
             reason,

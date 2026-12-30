@@ -2,6 +2,7 @@
 /target/
 /src-tauri/target/
 /src-tauri/binaries/
+/releases/
 /ui/dist/
 /ui/node_modules/
 

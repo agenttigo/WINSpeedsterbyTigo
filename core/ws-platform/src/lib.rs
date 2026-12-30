@@ -3,8 +3,8 @@ use std::sync::Arc;
 use sysinfo::{Disks, System};
 use ws_types::{
     AppxPackageItem, DefenderStatus, DiskInfo, DnsPreset, DriverInstallResult, DriverItem,
-    DriverUpdateItem, PersistenceAuditResult, RestorePointInfo, ServiceStartType, StartupItem,
-    SystemOverview, ThreatFinding, WingetUpgradeItem,
+    DriverRepairAction, DriverUpdateItem, PersistenceAuditResult, RestorePointInfo,
+    ServiceStartType, StartupItem, SystemOverview, ThreatFinding, WingetUpgradeItem,
 };
 
 #[cfg(windows)]
@@ -86,6 +86,16 @@ pub trait SystemProvider: Send + Sync {
         Err("Not supported on this provider".to_string())
     }
     fn restore_drivers_from_dir(&self, _source_dir: &Path) -> Result<String, String> {
+        Err("Not supported on this provider".to_string())
+    }
+    fn scan_pnp_devices(&self) -> Result<String, String> {
+        Err("Not supported on this provider".to_string())
+    }
+    fn repair_driver_device(
+        &self,
+        _device_id: &str,
+        _action: DriverRepairAction,
+    ) -> Result<String, String> {
         Err("Not supported on this provider".to_string())
     }
 
@@ -273,4 +283,62 @@ pub fn ensure_admin_only_dir(dir: &Path) -> Result<(), String> {
     }
 
     Ok(())
+}
+
+/// Parses PowerShell `ConvertTo-Json` array output safely.
+/// Windows PowerShell 5.1 unwraps single-element arrays into a JSON object (`{...}`),
+/// so this accepts both `[...]` arrays and a single `{...}` object.
+pub fn parse_ps_json_array(raw: &str, context: &str) -> Result<Vec<serde_json::Value>, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed == "[]" || trimmed == "null" {
+        return Ok(Vec::new());
+    }
+    let val: serde_json::Value =
+        serde_json::from_str(trimmed).map_err(|e| format!("Failed to parse {context} JSON: {e}"))?;
+    match val {
+        serde_json::Value::Array(arr) => Ok(arr),
+        serde_json::Value::Object(map) => Ok(vec![serde_json::Value::Object(map)]),
+        serde_json::Value::Null => Ok(Vec::new()),
+        _ => Err(format!(
+            "Failed to parse {context} JSON: expected array or object"
+        )),
+    }
+}
+
+/// Reads a JSON field as a list of strings, handling PowerShell 5.1 single-element string unwrapping.
+pub fn json_string_list(v: &serde_json::Value, key: &str) -> Vec<String> {
+    match v.get(key) {
+        Some(serde_json::Value::Array(arr)) => arr
+            .iter()
+            .filter_map(|e| e.as_str().map(|s| s.to_string()))
+            .collect(),
+        Some(serde_json::Value::String(s)) if !s.is_empty() => vec![s.clone()],
+        _ => Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_ps_json_array_handles_empty_single_object_and_array() {
+        assert!(parse_ps_json_array("", "WUA updates").unwrap().is_empty());
+        assert!(parse_ps_json_array("  [] ", "WUA updates").unwrap().is_empty());
+        assert!(parse_ps_json_array("null", "WUA updates").unwrap().is_empty());
+
+        let single = r#"{"updateId":"abc-123","title":"Intel Bluetooth"}"#;
+        let parsed_single = parse_ps_json_array(single, "WUA updates").unwrap();
+        assert_eq!(parsed_single.len(), 1);
+        assert_eq!(parsed_single[0]["updateId"], "abc-123");
+
+        let multi = r#"[{"a":1},{"a":2}]"#;
+        let parsed_multi = parse_ps_json_array(multi, "WUA updates").unwrap();
+        assert_eq!(parsed_multi.len(), 2);
+
+        let obj = serde_json::json!({"single": "only-one", "list": ["x", "y"]});
+        assert_eq!(json_string_list(&obj, "single"), vec!["only-one"]);
+        assert_eq!(json_string_list(&obj, "list"), vec!["x", "y"]);
+        assert!(json_string_list(&obj, "missing").is_empty());
+    }
 }

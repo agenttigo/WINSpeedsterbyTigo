@@ -489,6 +489,41 @@ pub enum DriverHealthStatus {
     Error,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DriverRecommendedAction {
+    CheckWindowsUpdate,
+    RestartDevice,
+    EnableDevice,
+    ReinstallFromVendor,
+    RebootRequired,
+    CheckHardware,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DriverRepairAction {
+    Enable,
+    Restart,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DriverTroubleshootingGuide {
+    pub headline_hu: String,
+    pub headline_en: String,
+    pub cause_hu: String,
+    pub cause_en: String,
+    pub steps_hu: Vec<String>,
+    pub steps_en: Vec<String>,
+    pub recommended_action: DriverRecommendedAction,
+    pub vendor_name: Option<String>,
+    pub vendor_url: Option<String>,
+    pub catalog_url: Option<String>,
+    pub can_enable_device: bool,
+    pub can_restart_device: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DriverItem {
@@ -505,6 +540,8 @@ pub struct DriverItem {
     pub status: DriverHealthStatus,
     pub problem_code: u32,
     pub age_days: u32,
+    #[serde(default)]
+    pub troubleshooting: Option<DriverTroubleshootingGuide>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

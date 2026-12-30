@@ -10,19 +10,93 @@ pub fn detect_vendor_url(
     let mfg = manufacturer.to_lowercase();
     let dev = device_name.to_lowercase();
 
-    if hw.contains("VEN_10DE") || mfg.contains("nvidia") || dev.contains("geforce") || dev.contains("rtx") {
+    if hw.contains("VEN_10DE")
+        || mfg.contains("nvidia")
+        || dev.contains("geforce")
+        || dev.contains("rtx")
+    {
         return Some(("NVIDIA", "https://www.nvidia.com/en-us/drivers/"));
     }
-    if hw.contains("VEN_1002") || mfg.contains("amd") || mfg.contains("advanced micro devices") || dev.contains("radeon") {
+    if hw.contains("VEN_1002")
+        || mfg.contains("amd")
+        || mfg.contains("advanced micro devices")
+        || dev.contains("radeon")
+    {
         return Some(("AMD", "https://www.amd.com/en/support/download/drivers.html"));
     }
     if hw.contains("VEN_8086") || mfg.contains("intel") {
-        return Some(("Intel", "https://www.intel.com/content/www/us/en/download-center/home.html"));
+        return Some((
+            "Intel",
+            "https://www.intel.com/content/www/us/en/download-center/home.html",
+        ));
     }
     if hw.contains("VEN_10EC") || mfg.contains("realtek") {
-        return Some(("Realtek", "https://www.realtek.com/Download/List?cate_id=584"));
+        return Some((
+            "Realtek",
+            "https://www.realtek.com/Download/List?cate_id=584",
+        ));
+    }
+    if hw.contains("VEN_168C")
+        || hw.contains("VEN_17CB")
+        || mfg.contains("qualcomm")
+        || dev.contains("atheros")
+    {
+        return Some((
+            "Qualcomm",
+            "https://www.qualcomm.com/support/product-support",
+        ));
+    }
+    if hw.contains("VEN_14C3") || mfg.contains("mediatek") {
+        return Some(("MediaTek", "https://www.mediatek.com/support"));
+    }
+    if hw.contains("VEN_14E4") || mfg.contains("broadcom") {
+        return Some((
+            "Broadcom",
+            "https://www.broadcom.com/support/download-search",
+        ));
+    }
+    if hw.contains("VID_046D") || mfg.contains("logitech") {
+        return Some(("Logitech", "https://support.logi.com/hc/en-us"));
+    }
+    if hw.contains("VID_1B1C") || mfg.contains("corsair") {
+        return Some(("Corsair", "https://www.corsair.com/us/en/s/downloads"));
+    }
+    if mfg.contains("asus") || dev.contains("asus") {
+        return Some(("ASUS", "https://www.asus.com/support/download-center/"));
+    }
+    if mfg.contains("dell") {
+        return Some(("Dell", "https://www.dell.com/support/home/en-us/drivers"));
+    }
+    if mfg.contains("lenovo") {
+        return Some(("Lenovo", "https://pcsupport.lenovo.com/"));
+    }
+    if mfg.contains("hewlett") || mfg == "hp" || mfg.starts_with("hp ") {
+        return Some(("HP", "https://support.hp.com/drivers"));
+    }
+    if mfg.contains("asrock") {
+        return Some(("ASRock", "https://www.asrock.com/support/index.asp"));
+    }
+    if mfg.contains("micro-star") || mfg == "msi" {
+        return Some(("MSI", "https://www.msi.com/support/download"));
     }
     None
+}
+
+pub fn microsoft_catalog_url(hardware_id: &str) -> Option<String> {
+    let token = hardware_id
+        .split(|c: char| c.is_whitespace() || c == ',' || c == ';')
+        .map(str::trim)
+        .find(|s| !s.is_empty())?;
+    let mut encoded = String::with_capacity(token.len() * 2);
+    for b in token.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' => encoded.push(b as char),
+            _ => encoded.push_str(&format!("%{b:02X}")),
+        }
+    }
+    Some(format!(
+        "https://www.catalog.update.microsoft.com/Search.aspx?q={encoded}"
+    ))
 }
 
 pub fn compute_age_days(driver_date: &str) -> u32 {
@@ -91,7 +165,7 @@ pub fn build_vendor_advisories(
         {
             advisories.push(DriverUpdateItem {
                 update_id: format!("vendor:{}:{}", vendor.to_lowercase(), drv.id),
-                title: format!("{vendor} official download — {}", drv.device_name),
+                title: format!("{vendor} official download: {}", drv.device_name),
                 device_name: drv.device_name.clone(),
                 class: drv.class,
                 current_version: Some(drv.driver_version.clone()),

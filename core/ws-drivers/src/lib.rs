@@ -1,3 +1,4 @@
+pub mod troubleshoot;
 pub mod vendor;
 
 use chrono::Utc;
@@ -6,14 +7,15 @@ use directories::ProjectDirs;
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-
-const MAX_METADATA_BYTES: u64 = 1024 * 1024;
+use troubleshoot::build_troubleshooting_guide;
 use vendor::{build_vendor_advisories, classify_driver_health, compute_age_days};
 use ws_platform::SystemProvider;
 use ws_types::{
     DriverBackupInfo, DriverHealthStatus, DriverInstallResult, DriverInventorySummary,
-    DriverUpdateItem,
+    DriverRepairAction, DriverUpdateItem,
 };
+
+const MAX_METADATA_BYTES: u64 = 1024 * 1024;
 
 pub fn default_backup_root() -> PathBuf {
     #[cfg(windows)]
@@ -90,6 +92,7 @@ pub fn scan_driver_inventory(
     for drv in &mut drivers {
         drv.age_days = compute_age_days(&drv.driver_date);
         drv.status = classify_driver_health(drv);
+        drv.troubleshooting = build_troubleshooting_guide(drv);
     }
 
     drivers.sort_by(|a, b| {
@@ -216,6 +219,35 @@ pub fn delete_driver_backup(backup_root: &Path, backup_id: &str) -> Result<(), S
     fs::remove_dir_all(&dir).map_err(|e| e.to_string())
 }
 
+pub fn is_valid_device_id(device_id: &str) -> bool {
+    let clean = device_id.trim();
+    !clean.is_empty()
+        && clean.len() <= 256
+        && !clean.starts_with('-')
+        && !clean.starts_with('/')
+        && !clean.chars().any(|c| c.is_control())
+}
+
+pub fn scan_pnp_devices(provider: &dyn SystemProvider) -> Result<String, String> {
+    provider.scan_pnp_devices()
+}
+
+pub fn repair_driver_device(
+    provider: &dyn SystemProvider,
+    device_id: &str,
+    action: DriverRepairAction,
+) -> Result<String, String> {
+    if !is_valid_device_id(device_id) {
+        return Err("Invalid device instance identifier.".to_string());
+    }
+    let drivers = provider.list_drivers()?;
+    let found = drivers
+        .iter()
+        .find(|d| d.id == device_id)
+        .ok_or_else(|| "Device not found in current driver inventory.".to_string())?;
+    provider.repair_driver_device(&found.id, action)
+}
+
 pub fn install_driver_updates(
     provider: &dyn SystemProvider,
     backup_root: &Path,
@@ -278,6 +310,7 @@ mod tests {
                         status: DriverHealthStatus::Healthy,
                         problem_code: 0,
                         age_days: 0,
+                        troubleshooting: None,
                     },
                     DriverItem {
                         id: "old_gpu".into(),
@@ -293,6 +326,7 @@ mod tests {
                         status: DriverHealthStatus::Healthy,
                         problem_code: 0,
                         age_days: 0,
+                        troubleshooting: None,
                     },
                     DriverItem {
                         id: "broken_bt".into(),
@@ -308,6 +342,7 @@ mod tests {
                         status: DriverHealthStatus::Healthy,
                         problem_code: 28,
                         age_days: 0,
+                        troubleshooting: None,
                     },
                 ],
                 installed: Mutex::new(Vec::new()),
@@ -374,6 +409,16 @@ mod tests {
             *self.restored_from.lock().unwrap() =
                 Some(source_dir.to_string_lossy().to_string());
             Ok("restored".into())
+        }
+        fn scan_pnp_devices(&self) -> Result<String, String> {
+            Ok("scanned".into())
+        }
+        fn repair_driver_device(
+            &self,
+            _device_id: &str,
+            _action: DriverRepairAction,
+        ) -> Result<String, String> {
+            Ok("repaired".into())
         }
     }
 
@@ -450,5 +495,56 @@ mod tests {
         assert!(res.backup_path.is_some());
         assert_eq!(list_driver_backups(&root).unwrap().len(), 1);
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn troubleshooting_guide_covers_error_codes_and_repair_validation() {
+        let p = FakeDriverProvider::new();
+        let inv = scan_driver_inventory(&p).unwrap();
+
+        // Code 28 Bluetooth gets troubleshooting guide + Intel vendor + Catalog URL
+        let bt = inv.drivers.iter().find(|d| d.id == "broken_bt").unwrap();
+        let bt_guide = bt.troubleshooting.as_ref().unwrap();
+        assert!(bt_guide.headline_en.contains("Code 28"));
+        assert_eq!(bt_guide.vendor_name.as_deref(), Some("Intel"));
+        assert!(bt_guide
+            .catalog_url
+            .as_deref()
+            .unwrap()
+            .contains("USB%5CVID_8087%26PID_0033"));
+        assert!(!bt_guide.can_enable_device);
+
+        // Code 22 offers enable-device action
+        let mut disabled = bt.clone();
+        disabled.problem_code = 22;
+        disabled.status = DriverHealthStatus::Error;
+        let g22 = build_troubleshooting_guide(&disabled).unwrap();
+        assert!(g22.can_enable_device);
+
+        // Code 43 Display mentions GPU and allows restart
+        let mut gpu_err = inv.drivers.iter().find(|d| d.id == "old_gpu").unwrap().clone();
+        gpu_err.problem_code = 43;
+        gpu_err.status = DriverHealthStatus::Error;
+        let g43 = build_troubleshooting_guide(&gpu_err).unwrap();
+        assert!(g43.can_restart_device);
+        assert!(g43.cause_en.contains("GPU"));
+
+        // Unsigned warning returns guide
+        let mut unsigned = inv.drivers.iter().find(|d| d.id == "ok_audio").unwrap().clone();
+        unsigned.is_signed = false;
+        unsigned.status = DriverHealthStatus::Warning;
+        assert!(build_troubleshooting_guide(&unsigned).is_some());
+
+        // Healthy signed recent driver returns None
+        let audio = inv.drivers.iter().find(|d| d.id == "ok_audio").unwrap();
+        assert!(audio.troubleshooting.is_none());
+
+        // Repair rejects unknown or flag-like device IDs
+        assert!(repair_driver_device(&p, "--help", DriverRepairAction::Restart).is_err());
+        assert!(repair_driver_device(&p, "unknown_dev", DriverRepairAction::Enable).is_err());
+        assert_eq!(
+            repair_driver_device(&p, "broken_bt", DriverRepairAction::Restart).unwrap(),
+            "repaired"
+        );
     }
 }

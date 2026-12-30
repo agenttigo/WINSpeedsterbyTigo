@@ -11,9 +11,10 @@ use sysinfo::System;
 use walkdir::WalkDir;
 use ws_types::{
     AppxCategory, AppxPackageItem, DefenderStatus, DnsPreset, DriverClass, DriverHealthStatus,
-    DriverInstallResult, DriverItem, DriverUpdateItem, DriverUpdateSource, PersistenceAuditItem,
-    PersistenceAuditResult, RestorePointInfo, ServiceStartType, StartupImpact, StartupItem,
-    StartupSource, SystemOverview, ThreatFinding, ThreatSeverity, WingetUpgradeItem,
+    DriverInstallResult, DriverItem, DriverRepairAction, DriverUpdateItem, DriverUpdateSource,
+    PersistenceAuditItem, PersistenceAuditResult, RestorePointInfo, ServiceStartType,
+    StartupImpact, StartupItem, StartupSource, SystemOverview, ThreatFinding, ThreatSeverity,
+    WingetUpgradeItem,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -39,6 +40,7 @@ impl MockDriversState {
                 status: DriverHealthStatus::Healthy,
                 problem_code: 0,
                 age_days: 0,
+                troubleshooting: None,
             },
             DriverItem {
                 id: "drv_realtek_lan".into(),
@@ -54,6 +56,7 @@ impl MockDriversState {
                 status: DriverHealthStatus::Healthy,
                 problem_code: 0,
                 age_days: 0,
+                troubleshooting: None,
             },
             DriverItem {
                 id: "drv_intel_bt".into(),
@@ -69,6 +72,7 @@ impl MockDriversState {
                 status: DriverHealthStatus::Error,
                 problem_code: 28,
                 age_days: 0,
+                troubleshooting: None,
             },
             DriverItem {
                 id: "drv_legacy_serial".into(),
@@ -84,6 +88,7 @@ impl MockDriversState {
                 status: DriverHealthStatus::Warning,
                 problem_code: 0,
                 age_days: 0,
+                troubleshooting: None,
             },
             DriverItem {
                 id: "drv_realtek_audio".into(),
@@ -99,6 +104,7 @@ impl MockDriversState {
                 status: DriverHealthStatus::Healthy,
                 problem_code: 0,
                 age_days: 0,
+                troubleshooting: None,
             },
             DriverItem {
                 id: "drv_nvme_std".into(),
@@ -114,6 +120,7 @@ impl MockDriversState {
                 status: DriverHealthStatus::Healthy,
                 problem_code: 0,
                 age_days: 0,
+                troubleshooting: None,
             },
             DriverItem {
                 id: "drv_intel_me".into(),
@@ -129,6 +136,7 @@ impl MockDriversState {
                 status: DriverHealthStatus::Healthy,
                 problem_code: 0,
                 age_days: 0,
+                troubleshooting: None,
             },
             DriverItem {
                 id: "drv_amd_smbus".into(),
@@ -144,6 +152,7 @@ impl MockDriversState {
                 status: DriverHealthStatus::Healthy,
                 problem_code: 0,
                 age_days: 0,
+                troubleshooting: None,
             },
             DriverItem {
                 id: "drv_usb_xhci".into(),
@@ -159,6 +168,7 @@ impl MockDriversState {
                 status: DriverHealthStatus::Healthy,
                 problem_code: 0,
                 age_days: 0,
+                troubleshooting: None,
             },
             DriverItem {
                 id: "drv_hid_mouse".into(),
@@ -174,6 +184,7 @@ impl MockDriversState {
                 status: DriverHealthStatus::Healthy,
                 problem_code: 0,
                 age_days: 0,
+                troubleshooting: None,
             },
         ];
 
@@ -1088,6 +1099,36 @@ impl SystemProvider for MockWindowsProvider {
         Ok(format!(
             "Simulated pnputil restore verified {inf_count} driver package(s)."
         ))
+    }
+
+    fn scan_pnp_devices(&self) -> Result<String, String> {
+        Ok("Simulated PnP hardware scan completed: all buses refreshed.".to_string())
+    }
+
+    fn repair_driver_device(
+        &self,
+        device_id: &str,
+        action: DriverRepairAction,
+    ) -> Result<String, String> {
+        let mut state = self.load_drivers_state();
+        let drv = state
+            .drivers
+            .iter_mut()
+            .find(|d| d.id == device_id)
+            .ok_or_else(|| "Device not found.".to_string())?;
+        drv.problem_code = 0;
+        drv.status = if drv.is_signed {
+            DriverHealthStatus::Healthy
+        } else {
+            DriverHealthStatus::Warning
+        };
+        let name = drv.device_name.clone();
+        self.save_drivers_state(&state)?;
+        let verb = match action {
+            DriverRepairAction::Enable => "enabled",
+            DriverRepairAction::Restart => "restarted",
+        };
+        Ok(format!("Simulated pnputil {verb}: {name}."))
     }
 
     fn get_defender_status(&self) -> Result<DefenderStatus, String> {

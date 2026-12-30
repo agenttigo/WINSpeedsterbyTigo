@@ -9,10 +9,13 @@ import {
   CheckCircle,
   Cpu,
   DownloadSimple,
+  MagnifyingGlass,
+  Play,
   ShieldCheck,
   ShieldWarning,
   Trash,
   Warning,
+  Wrench,
 } from "@phosphor-icons/react";
 import { ConfirmModal } from "../components/ConfirmModal";
 import { CopyButton, SearchInput } from "../components/ui/Controls";
@@ -28,6 +31,7 @@ import type {
   DriverBackupInfo,
   DriverClass,
   DriverInventorySummary,
+  DriverRepairAction,
   DriverUpdateItem,
   Lang,
 } from "../lib/types";
@@ -224,6 +228,47 @@ export function DriversView({
     }
   };
 
+  const handleScanPnp = async () => {
+    setBusy("pnp_scan");
+    setError(null);
+    try {
+      await api.scanPnpDevices();
+      await Promise.all([loadInventory(), onChanged()]);
+      pushToast({ title: dict.drvScanPnpDone, tone: "success" });
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleRepairDevice = async (deviceId: string, action: DriverRepairAction) => {
+    setBusy(`repair:${deviceId}`);
+    setError(null);
+    try {
+      await api.repairDriverDevice(deviceId, action);
+      await Promise.all([loadInventory(), onChanged()]);
+      pushToast({ title: dict.drvRepairDone, tone: "success" });
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleShowIssues = () => {
+    setIssuesOnly(true);
+    setClassFilter("all");
+    const firstIssue = inventory?.drivers.find((d) => d.problemCode !== 0);
+    if (firstIssue) {
+      setExpanded((prev) => {
+        const next = new Set(prev);
+        next.add(firstIssue.id);
+        return next;
+      });
+    }
+  };
+
   const classOptions: ClassFilter[] = [
     "all",
     "display",
@@ -303,6 +348,24 @@ export function DriversView({
       {/* INVENTORY TAB */}
       {subTab === "inventory" && (
         <div className="space-y-4">
+          {(inventory?.problemCount ?? 0) > 0 && (
+            <InlineBanner
+              tone="warning"
+              title={`${dict.drvProblemBannerTitle} (${inventory?.problemCount})`}
+              body={dict.drvProblemBannerBody}
+              action={
+                <button
+                  type="button"
+                  onClick={handleShowIssues}
+                  className="btn-dark inline-flex items-center gap-1.5 px-3 py-1.5 text-[12px] font-semibold"
+                >
+                  <Wrench size={13} aria-hidden="true" />
+                  {dict.drvShowIssuesBtn}
+                </button>
+              }
+            />
+          )}
+
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             <div className="glass-panel rounded-[var(--ws-radius-card)] px-4 py-3.5">
               <div className="text-[12px] font-medium text-[var(--ws-ink-muted)]">
@@ -395,6 +458,16 @@ export function DriversView({
 
               <button
                 type="button"
+                onClick={handleScanPnp}
+                disabled={!isElevated || busy !== null}
+                className="btn-ghost inline-flex h-9 items-center gap-1.5 px-3 text-[12px] font-semibold"
+              >
+                <MagnifyingGlass size={14} aria-hidden="true" />
+                {dict.drvScanPnpBtn}
+              </button>
+
+              <button
+                type="button"
                 onClick={loadInventory}
                 disabled={busy === "inventory"}
                 aria-label={dict.optRefreshBtn}
@@ -410,8 +483,23 @@ export function DriversView({
             </div>
           </div>
 
-          {!inventory || busy === "inventory" ? (
+          {busy === "inventory" || (!inventory && !error) ? (
             <SkeletonList count={6} />
+          ) : !inventory && error ? (
+            <EmptyState
+              icon={Cpu}
+              title={error}
+              action={
+                <button
+                  type="button"
+                  onClick={loadInventory}
+                  className="btn-dark inline-flex items-center gap-1.5 px-4 py-2 text-[12.5px] font-semibold"
+                >
+                  <ArrowsClockwise size={14} aria-hidden="true" />
+                  {dict.drvRetryBtn}
+                </button>
+              }
+            />
           ) : filteredDrivers.length === 0 ? (
             <EmptyState icon={Cpu} title={dict.drvNoMatches} />
           ) : (
@@ -481,6 +569,12 @@ export function DriversView({
                                 {dict.drvErrorCode} {d.problemCode}
                               </span>
                             )}
+                            {d.troubleshooting && (
+                              <span className="inline-flex items-center gap-1 rounded-[6px] bg-[var(--ws-pill-bg)] px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--ws-ink)]">
+                                <Wrench size={11} aria-hidden="true" />
+                                {dict.drvHelpBadge}
+                              </span>
+                            )}
                           </div>
                           <div className="mt-0.5 truncate text-[12px] text-[var(--ws-ink-muted)]">
                             {d.manufacturer} · {d.infName}
@@ -499,36 +593,147 @@ export function DriversView({
                     </button>
 
                     {isOpen && (
-                      <div className="grid grid-cols-1 gap-2 border-t border-[var(--ws-glass-border)] bg-[var(--ws-pill-bg)] px-12 py-3 text-[12px] sm:grid-cols-2">
-                        <div className="flex flex-wrap items-center gap-2 sm:col-span-2">
-                          <span className="font-semibold text-[var(--ws-ink-secondary)]">
-                            {dict.hardwareIdLabel}:
-                          </span>
-                          <span className="font-mono text-[11.5px] text-[var(--ws-ink)]">
-                            {d.hardwareId}
-                          </span>
-                          <CopyButton
-                            text={d.hardwareId}
-                            ariaLabel={`${dict.drvCopyUrlBtn}: ${dict.hardwareIdLabel}`}
-                            copiedLabel={dict.drvCopiedMsg}
-                          />
+                      <div className="space-y-3 border-t border-[var(--ws-glass-border)] bg-[var(--ws-pill-bg)] px-6 py-3.5 text-[12px] sm:px-12">
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                          <div className="flex flex-wrap items-center gap-2 sm:col-span-2">
+                            <span className="font-semibold text-[var(--ws-ink-secondary)]">
+                              {dict.hardwareIdLabel}:
+                            </span>
+                            <span className="font-mono text-[11.5px] text-[var(--ws-ink)]">
+                              {d.hardwareId}
+                            </span>
+                            <CopyButton
+                              text={d.hardwareId}
+                              ariaLabel={`${dict.drvCopyUrlBtn}: ${dict.hardwareIdLabel}`}
+                              copiedLabel={dict.drvCopiedMsg}
+                            />
+                          </div>
+                          <div>
+                            <span className="font-semibold text-[var(--ws-ink-secondary)]">
+                              INF:{" "}
+                            </span>
+                            <span className="font-mono text-[11.5px] text-[var(--ws-ink)]">
+                              {d.infName}
+                            </span>
+                          </div>
+                          <div>
+                            <span className="font-semibold text-[var(--ws-ink-secondary)]">
+                              {d.isSigned ? dict.drvSignedBadge : dict.drvUnsignedBadge}:{" "}
+                            </span>
+                            <span className="text-[var(--ws-ink)]">
+                              {d.signer || "--"}
+                            </span>
+                          </div>
                         </div>
-                        <div>
-                          <span className="font-semibold text-[var(--ws-ink-secondary)]">
-                            INF:{" "}
-                          </span>
-                          <span className="font-mono text-[11.5px] text-[var(--ws-ink)]">
-                            {d.infName}
-                          </span>
-                        </div>
-                        <div>
-                          <span className="font-semibold text-[var(--ws-ink-secondary)]">
-                            {d.isSigned ? dict.drvSignedBadge : dict.drvUnsignedBadge}:{" "}
-                          </span>
-                          <span className="text-[var(--ws-ink)]">
-                            {d.signer || "--"}
-                          </span>
-                        </div>
+
+                        {d.troubleshooting && (() => {
+                          const guide = d.troubleshooting;
+                          const headline = lang === "hu" ? guide.headlineHu : guide.headlineEn;
+                          const cause = lang === "hu" ? guide.causeHu : guide.causeEn;
+                          const steps = lang === "hu" ? guide.stepsHu : guide.stepsEn;
+                          const safeVendor = safeHttpsUrl(guide.vendorUrl);
+                          const safeCatalog = safeHttpsUrl(guide.catalogUrl);
+                          const isRepairing = busy === `repair:${d.id}`;
+
+                          return (
+                            <div className="rounded-[12px] border border-[var(--ws-glass-border)] bg-[var(--ws-subtle-bg)] p-4 space-y-2.5">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <Wrench
+                                  size={15}
+                                  weight="duotone"
+                                  aria-hidden="true"
+                                  className={
+                                    d.status === "error"
+                                      ? "text-[var(--ws-red)]"
+                                      : "text-[var(--ws-ink)]"
+                                  }
+                                />
+                                <span className="text-[12.5px] font-bold text-[var(--ws-ink)]">
+                                  {dict.drvTroubleshootTitle}: {headline}
+                                </span>
+                              </div>
+                              <p className="text-[12px] text-[var(--ws-ink-secondary)]">
+                                <span className="font-semibold text-[var(--ws-ink)]">
+                                  {dict.drvCauseLabel}:{" "}
+                                </span>
+                                {cause}
+                              </p>
+                              <div>
+                                <div className="mb-1 text-[11.5px] font-semibold text-[var(--ws-ink)]">
+                                  {dict.drvStepsLabel}:
+                                </div>
+                                <ol className="list-decimal space-y-1 pl-5 text-[12px] text-[var(--ws-ink-secondary)]">
+                                  {steps.map((step, idx) => (
+                                    <li key={idx}>{step}</li>
+                                  ))}
+                                </ol>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-2 pt-1.5">
+                                {guide.canEnableDevice && (
+                                  <button
+                                    type="button"
+                                    disabled={!isElevated || busy !== null}
+                                    onClick={() => handleRepairDevice(d.id, "enable")}
+                                    className="btn-red inline-flex items-center gap-1.5 px-3 py-1.5 text-[12px] font-semibold"
+                                  >
+                                    <Play size={12} weight="fill" aria-hidden="true" />
+                                    {isRepairing ? "..." : dict.drvEnableDeviceBtn}
+                                  </button>
+                                )}
+                                {guide.canRestartDevice && (
+                                  <button
+                                    type="button"
+                                    disabled={!isElevated || busy !== null}
+                                    onClick={() => handleRepairDevice(d.id, "restart")}
+                                    className="btn-dark inline-flex items-center gap-1.5 px-3 py-1.5 text-[12px] font-semibold"
+                                  >
+                                    <ArrowsClockwise
+                                      size={12}
+                                      aria-hidden="true"
+                                      className={isRepairing ? "motion-safe:animate-spin" : ""}
+                                    />
+                                    {dict.drvRestartDeviceBtn}
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSubTab("updates");
+                                    loadUpdates();
+                                  }}
+                                  className="btn-ghost inline-flex items-center gap-1.5 px-3 py-1.5 text-[12px] font-semibold"
+                                >
+                                  <DownloadSimple size={13} aria-hidden="true" />
+                                  {dict.drvCheckWuaBtn}
+                                </button>
+                                {safeVendor && (
+                                  <a
+                                    href={safeVendor}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="btn-ghost inline-flex items-center gap-1.5 px-3 py-1.5 text-[12px] font-semibold"
+                                  >
+                                    <ArrowSquareOut size={13} aria-hidden="true" />
+                                    {guide.vendorName
+                                      ? `${guide.vendorName}`
+                                      : dict.drvOpenVendorBtn}
+                                  </a>
+                                )}
+                                {safeCatalog && (
+                                  <a
+                                    href={safeCatalog}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="btn-ghost inline-flex items-center gap-1.5 px-3 py-1.5 text-[12px] font-semibold"
+                                  >
+                                    <ArrowSquareOut size={13} aria-hidden="true" />
+                                    {dict.drvOpenCatalogBtn}
+                                  </a>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })()}
                       </div>
                     )}
                   </div>
@@ -578,8 +783,23 @@ export function DriversView({
             </div>
           </div>
 
-          {!updatesLoaded || busy === "updates" ? (
+          {busy === "updates" || (!updatesLoaded && !error) ? (
             <SkeletonList count={4} />
+          ) : !updatesLoaded && error ? (
+            <EmptyState
+              icon={DownloadSimple}
+              title={error}
+              action={
+                <button
+                  type="button"
+                  onClick={loadUpdates}
+                  className="btn-dark inline-flex items-center gap-1.5 px-4 py-2 text-[12.5px] font-semibold"
+                >
+                  <ArrowsClockwise size={14} aria-hidden="true" />
+                  {dict.drvRetryBtn}
+                </button>
+              }
+            />
           ) : (
             <>
               <section className="glass-panel overflow-hidden rounded-[var(--ws-radius-card)]">

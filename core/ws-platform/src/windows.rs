@@ -1,4 +1,4 @@
-use crate::{collect_sysinfo_overview, SystemProvider};
+use crate::{collect_sysinfo_overview, json_string_list, parse_ps_json_array, SystemProvider};
 use chrono::Utc;
 use std::env;
 use std::os::windows::process::CommandExt;
@@ -20,9 +20,10 @@ use windows::Win32::UI::Shell::{
 };
 use ws_types::{
     AppxCategory, AppxPackageItem, DefenderStatus, DnsPreset, DriverClass, DriverHealthStatus,
-    DriverInstallResult, DriverItem, DriverUpdateItem, DriverUpdateSource, PersistenceAuditItem,
-    PersistenceAuditResult, RestorePointInfo, ServiceStartType, StartupImpact, StartupItem,
-    StartupSource, SystemOverview, ThreatFinding, ThreatSeverity, ThreatSource, WingetUpgradeItem,
+    DriverInstallResult, DriverItem, DriverRepairAction, DriverUpdateItem, DriverUpdateSource,
+    PersistenceAuditItem, PersistenceAuditResult, RestorePointInfo, ServiceStartType,
+    StartupImpact, StartupItem, StartupSource, SystemOverview, ThreatFinding, ThreatSeverity,
+    ThreatSource, WingetUpgradeItem,
 };
 
 const CREATE_NO_WINDOW: u32 = 0x08000000;
@@ -348,14 +349,10 @@ impl SystemProvider for WindowsProvider {
     fn list_restore_points(&self) -> Result<Vec<RestorePointInfo>, String> {
         let script = r#"
 $pts = Get-ComputerRestorePoint -ErrorAction Stop | Sort-Object SequenceNumber -Descending | Select-Object SequenceNumber, Description, CreationTime, RestorePointType
-if ($null -eq $pts) { '[]' } else { @($pts) | ConvertTo-Json -Compress }
+if ($null -eq $pts) { '[]' } else { ConvertTo-Json -InputObject @($pts) -Compress }
 "#;
         let out = Self::ps_command(script)?;
-        if out.is_empty() || out == "[]" {
-            return Ok(Vec::new());
-        }
-        let parsed: Vec<serde_json::Value> = serde_json::from_str(&out)
-            .map_err(|e| format!("Failed to parse restore points JSON: {e}"))?;
+        let parsed = parse_ps_json_array(&out, "restore points")?;
         let mut items = Vec::new();
         for v in parsed {
             let seq = v.get("SequenceNumber").and_then(|x| x.as_u64()).unwrap_or(0);
@@ -506,14 +503,10 @@ Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object {
     requiresAdmin = $true
   }
 }
-if ($items.Count -eq 0) { '[]' } else { @($items) | ConvertTo-Json -Compress -Depth 3 }
+if ($items.Count -eq 0) { '[]' } else { ConvertTo-Json -InputObject @($items) -Compress -Depth 3 }
 "#;
         let out = Self::ps_command(script)?;
-        if out.is_empty() || out == "[]" {
-            return Ok(Vec::new());
-        }
-        let parsed: Vec<serde_json::Value> = serde_json::from_str(&out)
-            .map_err(|e| format!("Failed to parse startup JSON: {e}"))?;
+        let parsed = parse_ps_json_array(&out, "startup")?;
         let mut items = Vec::new();
         for v in parsed {
             let source = match v.get("source").and_then(|x| x.as_str()).unwrap_or("") {
@@ -805,14 +798,10 @@ else { 'dhcp' }
     fn list_appx_packages(&self) -> Result<Vec<AppxPackageItem>, String> {
         let script = r#"
 $pkgs = Get-AppxPackage | Where-Object { -not $_.IsFramework -and -not $_.NonRemovable } | Sort-Object Name | Select-Object Name, PackageFullName, Publisher, Version
-if ($null -eq $pkgs) { '[]' } else { @($pkgs) | ConvertTo-Json -Compress }
+if ($null -eq $pkgs) { '[]' } else { ConvertTo-Json -InputObject @($pkgs) -Compress }
 "#;
         let out = Self::ps_command(script)?;
-        if out.is_empty() || out == "[]" {
-            return Ok(Vec::new());
-        }
-        let parsed: Vec<serde_json::Value> = serde_json::from_str(&out)
-            .map_err(|e| format!("Failed to parse AppX JSON: {e}"))?;
+        let parsed = parse_ps_json_array(&out, "AppX")?;
         let mut items = Vec::new();
         for v in parsed {
             let pkg_name = v.get("Name").and_then(|x| x.as_str()).unwrap_or("").to_string();
@@ -998,14 +987,10 @@ $items = Get-CimInstance Win32_PnPSignedDriver -ErrorAction Stop | Where-Object 
     problemCode = $code
   }
 }
-if ($null -eq $items) { '[]' } else { @($items) | ConvertTo-Json -Compress -Depth 2 }
+if ($null -eq $items) { '[]' } else { ConvertTo-Json -InputObject @($items) -Compress -Depth 2 }
 "#;
         let out = Self::ps_command(script)?;
-        if out.is_empty() || out == "[]" {
-            return Ok(Vec::new());
-        }
-        let parsed: Vec<serde_json::Value> = serde_json::from_str(&out)
-            .map_err(|e| format!("Failed to parse driver inventory JSON: {e}"))?;
+        let parsed = parse_ps_json_array(&out, "driver inventory")?;
         let mut drivers = Vec::new();
         for v in parsed {
             let problem_code = v.get("problemCode").and_then(|x| x.as_u64()).unwrap_or(0) as u32;
@@ -1031,6 +1016,7 @@ if ($null -eq $items) { '[]' } else { @($items) | ConvertTo-Json -Compress -Dept
                 status,
                 problem_code,
                 age_days: 0,
+                troubleshooting: None,
             });
         }
         Ok(drivers)
@@ -1053,14 +1039,10 @@ foreach ($u in $res.Updates) {
     sizeBytes = [int64]$u.MaxDownloadSize
   }
 }
-if ($items.Count -eq 0) { '[]' } else { @($items) | ConvertTo-Json -Compress -Depth 2 }
+if ($items.Count -eq 0) { '[]' } else { ConvertTo-Json -InputObject @($items) -Compress -Depth 2 }
 "#;
         let out = Self::ps_command(script)?;
-        if out.is_empty() || out == "[]" {
-            return Ok(Vec::new());
-        }
-        let parsed: Vec<serde_json::Value> = serde_json::from_str(&out)
-            .map_err(|e| format!("Failed to parse WUA updates JSON: {e}"))?;
+        let parsed = parse_ps_json_array(&out, "WUA updates")?;
         let mut updates = Vec::new();
         for v in parsed {
             let release_date = v
@@ -1138,24 +1120,8 @@ for ($i = 0; $i -lt $toInstall.Count; $i++) {
         let out = Self::ps_command_with_env(script, &[("WS_UPDATE_IDS", &joined_ids)])?;
         let v: serde_json::Value = serde_json::from_str(&out)
             .map_err(|e| format!("Failed to parse WUA install result: {e}"))?;
-        let installed_ids = v
-            .get("installed")
-            .and_then(|x| x.as_array())
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(|e| e.as_str().map(|s| s.to_string()))
-                    .collect()
-            })
-            .unwrap_or_default();
-        let failed = v
-            .get("failed")
-            .and_then(|x| x.as_array())
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(|e| e.as_str().map(|s| s.to_string()))
-                    .collect()
-            })
-            .unwrap_or_default();
+        let installed_ids = json_string_list(&v, "installed");
+        let failed = json_string_list(&v, "failed");
         let reboot_required = v.get("reboot").and_then(|x| x.as_bool()).unwrap_or(false);
         Ok(DriverInstallResult {
             installed_ids,
@@ -1225,6 +1191,59 @@ for ($i = 0; $i -lt $toInstall.Count; $i++) {
         Ok(stdout)
     }
 
+    fn scan_pnp_devices(&self) -> Result<String, String> {
+        if !self.is_elevated() {
+            return Err("Administrator privileges (UAC) are required to rescan hardware devices.".to_string());
+        }
+        let exe = Self::pnputil_exe()?;
+        let output = Command::new(exe)
+            .args(["/scan-devices"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .map_err(|e| format!("Failed to launch pnputil: {e}"))?;
+        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            return Err(if stderr.is_empty() { stdout } else { stderr });
+        }
+        Ok(stdout)
+    }
+
+    fn repair_driver_device(
+        &self,
+        device_id: &str,
+        action: DriverRepairAction,
+    ) -> Result<String, String> {
+        if !self.is_elevated() {
+            return Err("Administrator privileges (UAC) are required to repair hardware devices.".to_string());
+        }
+        let clean = device_id.trim();
+        if clean.is_empty()
+            || clean.len() > 256
+            || clean.starts_with('-')
+            || clean.starts_with('/')
+            || clean.chars().any(|c| c.is_control())
+        {
+            return Err("Invalid device instance identifier.".to_string());
+        }
+        let flag = match action {
+            DriverRepairAction::Enable => "/enable-device",
+            DriverRepairAction::Restart => "/restart-device",
+        };
+        let exe = Self::pnputil_exe()?;
+        let output = Command::new(exe)
+            .args([flag, clean])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .map_err(|e| format!("Failed to launch pnputil: {e}"))?;
+        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            return Err(if stderr.is_empty() { stdout } else { stderr });
+        }
+        Ok(stdout)
+    }
+
     fn get_defender_status(&self) -> Result<DefenderStatus, String> {
         let script = r#"
 $st = Get-MpComputerStatus -ErrorAction Stop
@@ -1242,24 +1261,14 @@ $pref = Get-MpPreference -ErrorAction Stop
         let out = Self::ps_command(script)?;
         let v: serde_json::Value =
             serde_json::from_str(&out).map_err(|e| format!("Failed to parse Defender JSON: {e}"))?;
-        let str_list = |key: &str| -> Vec<String> {
-            v.get(key)
-                .and_then(|x| x.as_array())
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(|e| e.as_str().map(|s| s.to_string()))
-                        .collect()
-                })
-                .unwrap_or_default()
-        };
         Ok(DefenderStatus {
             enabled: v.get("enabled").and_then(|x| x.as_bool()).unwrap_or(false),
             realtime_protection: v.get("realtime").and_then(|x| x.as_bool()).unwrap_or(false),
             signature_version: v.get("sigVer").and_then(|x| x.as_str()).unwrap_or("").to_string(),
             signature_updated_at: v.get("sigDate").and_then(|x| x.as_str()).unwrap_or("").to_string(),
-            exclusions_paths: str_list("exclPaths"),
-            exclusions_processes: str_list("exclProcs"),
-            exclusions_extensions: str_list("exclExts"),
+            exclusions_paths: json_string_list(&v, "exclPaths"),
+            exclusions_processes: json_string_list(&v, "exclProcs"),
+            exclusions_extensions: json_string_list(&v, "exclExts"),
             is_mock: false,
         })
     }
@@ -1379,35 +1388,30 @@ foreach ($runPath in @('HKCU:\Software\Microsoft\Windows\CurrentVersion\Run', 'H
     }
   } catch {}
 }
-if ($findings.Count -eq 0) { '[]' } else { @($findings) | ConvertTo-Json -Compress -Depth 3 }
+if ($findings.Count -eq 0) { '[]' } else { ConvertTo-Json -InputObject @($findings) -Compress -Depth 3 }
 "#;
         let out = Self::ps_command(script)?;
-        let items: Vec<PersistenceAuditItem> = if out.is_empty() || out == "[]" {
-            Vec::new()
-        } else {
-            let parsed: Vec<serde_json::Value> = serde_json::from_str(&out)
-                .map_err(|e| format!("Failed to parse audit JSON: {e}"))?;
-            parsed
-                .into_iter()
-                .map(|v| {
-                    let severity = match v.get("severity").and_then(|x| x.as_str()).unwrap_or("") {
-                        "critical" => ThreatSeverity::Critical,
-                        "high" => ThreatSeverity::High,
-                        "medium" => ThreatSeverity::Medium,
-                        _ => ThreatSeverity::Low,
-                    };
-                    PersistenceAuditItem {
-                        id: v.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string(),
-                        category: v.get("category").and_then(|x| x.as_str()).unwrap_or("").to_string(),
-                        severity,
-                        title_hu: v.get("titleHu").and_then(|x| x.as_str()).unwrap_or("").to_string(),
-                        title_en: v.get("titleEn").and_then(|x| x.as_str()).unwrap_or("").to_string(),
-                        detail: v.get("detail").and_then(|x| x.as_str()).unwrap_or("").to_string(),
-                        location: v.get("location").and_then(|x| x.as_str()).unwrap_or("").to_string(),
-                    }
-                })
-                .collect()
-        };
+        let parsed = parse_ps_json_array(&out, "audit")?;
+        let items: Vec<PersistenceAuditItem> = parsed
+            .into_iter()
+            .map(|v| {
+                let severity = match v.get("severity").and_then(|x| x.as_str()).unwrap_or("") {
+                    "critical" => ThreatSeverity::Critical,
+                    "high" => ThreatSeverity::High,
+                    "medium" => ThreatSeverity::Medium,
+                    _ => ThreatSeverity::Low,
+                };
+                PersistenceAuditItem {
+                    id: v.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                    category: v.get("category").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                    severity,
+                    title_hu: v.get("titleHu").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                    title_en: v.get("titleEn").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                    detail: v.get("detail").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                    location: v.get("location").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                }
+            })
+            .collect();
         Ok(PersistenceAuditResult {
             items,
             checked_areas: 4,

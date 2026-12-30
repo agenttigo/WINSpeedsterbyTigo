@@ -90,6 +90,8 @@ pub fn run() {
             commands::create_driver_backup,
             commands::restore_driver_backup,
             commands::delete_driver_backup,
+            commands::scan_pnp_devices,
+            commands::repair_driver_device,
             // Phase 4: Security, Malware Finder & Quarantine
             commands::get_defender_status,
             commands::run_security_scan,

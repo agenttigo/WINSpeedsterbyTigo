@@ -327,6 +327,31 @@ export type DriverClass =
 
 export type DriverHealthStatus = "healthy" | "warning" | "error";
 
+export type DriverRecommendedAction =
+  | "checkWindowsUpdate"
+  | "restartDevice"
+  | "enableDevice"
+  | "reinstallFromVendor"
+  | "rebootRequired"
+  | "checkHardware";
+
+export type DriverRepairAction = "enable" | "restart";
+
+export interface DriverTroubleshootingGuide {
+  headlineHu: string;
+  headlineEn: string;
+  causeHu: string;
+  causeEn: string;
+  stepsHu: string[];
+  stepsEn: string[];
+  recommendedAction: DriverRecommendedAction;
+  vendorName?: string | null;
+  vendorUrl?: string | null;
+  catalogUrl?: string | null;
+  canEnableDevice: boolean;
+  canRestartDevice: boolean;
+}
+
 export interface DriverItem {
   id: string;
   deviceName: string;
@@ -341,6 +366,7 @@ export interface DriverItem {
   status: DriverHealthStatus;
   problemCode: number;
   ageDays: number;
+  troubleshooting?: DriverTroubleshootingGuide | null;
 }
 
 export interface DriverInventorySummary {

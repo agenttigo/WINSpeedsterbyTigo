@@ -16,7 +16,8 @@ use ws_rollback::RollbackStore;
 use ws_types::{
     AppSettings, AppxPackageItem, CleanExecutionResult, CleanerRule, CleanerScanResult,
     DefenderStatus, DnsPreset, DriverBackupInfo, DriverInstallResult, DriverInventorySummary,
-    DriverUpdateItem, DuplicateScanResult, HashLookupResult, HistoryEntry, PersistenceAuditResult,
+    DriverRepairAction, DriverUpdateItem, DuplicateScanResult, HashLookupResult, HistoryEntry,
+    PersistenceAuditResult,
     QuarantineEntry, Recommendation, RecommendationSeverity, RestorePointInfo, SecurityScanMode,
     SecurityScanResult, ServiceItem, ServiceProfile, ServiceStartType, SmartScanSummary,
     StartupImpact, StartupItem, StorageAnalysisResult, SystemOverview, ThreatSeverity, TweakItem,
@@ -1112,6 +1113,78 @@ pub async fn delete_driver_backup(
             let root = ws_drivers::default_backup_root();
             ws_drivers::delete_driver_backup(&root, &backup_id)
         }
+    })
+    .await
+    .map_err(|e| sanitize_ipc_error(e.to_string()))?
+    .map_err(sanitize_ipc_error)
+}
+
+#[tauri::command]
+pub async fn scan_pnp_devices(state: State<'_, AppState>) -> Result<String, String> {
+    let provider = state.provider.clone();
+    let rollback = state.rollback.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let msg: String = if use_elevated_helper(provider.as_ref()) {
+            let val = ws_helper::invoke_elevated(&HelperRequest::ScanPnpDevices)?;
+            decode_helper_value(val)?
+        } else {
+            ws_drivers::scan_pnp_devices(provider.as_ref())?
+        };
+        let _ = rollback.append_history(
+            "driver_scan_pnp",
+            "Plug & Play hardverkeresés futtatva".to_string(),
+            "Ran Plug & Play hardware rescan".to_string(),
+            1,
+            0,
+            provider.is_mock_mode(),
+        );
+        Ok::<String, String>(msg)
+    })
+    .await
+    .map_err(|e| sanitize_ipc_error(e.to_string()))?
+    .map_err(sanitize_ipc_error)
+}
+
+#[tauri::command]
+pub async fn repair_driver_device(
+    state: State<'_, AppState>,
+    device_id: String,
+    action: DriverRepairAction,
+) -> Result<String, String> {
+    if !ws_drivers::is_valid_device_id(&device_id) {
+        return Err("Invalid device instance identifier.".to_string());
+    }
+    let provider = state.provider.clone();
+    let rollback = state.rollback.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let msg: String = if use_elevated_helper(provider.as_ref()) {
+            let val = ws_helper::invoke_elevated(&HelperRequest::RepairDriverDevice {
+                device_id: device_id.clone(),
+                action,
+            })?;
+            decode_helper_value(val)?
+        } else {
+            ws_drivers::repair_driver_device(provider.as_ref(), &device_id, action)?
+        };
+        let (hu, en) = match action {
+            DriverRepairAction::Enable => (
+                "Illesztett eszköz engedélyezve (pnputil)".to_string(),
+                "Enabled hardware device (pnputil)".to_string(),
+            ),
+            DriverRepairAction::Restart => (
+                "Illesztett eszköz újraindítva (pnputil)".to_string(),
+                "Restarted hardware device (pnputil)".to_string(),
+            ),
+        };
+        let _ = rollback.append_history(
+            "driver_repair",
+            hu,
+            en,
+            1,
+            0,
+            provider.is_mock_mode(),
+        );
+        Ok::<String, String>(msg)
     })
     .await
     .map_err(|e| sanitize_ipc_error(e.to_string()))?

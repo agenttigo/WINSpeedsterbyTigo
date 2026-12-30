@@ -11,6 +11,7 @@ import type {
   DriverBackupInfo,
   DriverInstallResult,
   DriverInventorySummary,
+  DriverRepairAction,
   DriverUpdateItem,
   DuplicateScanResult,
   HashLookupResult,
@@ -493,6 +494,19 @@ export const api = {
   async deleteDriverBackup(backupId: string): Promise<void> {
     if (!isTauri) return;
     return invoke<void>("delete_driver_backup", { backupId });
+  },
+
+  async scanPnpDevices(): Promise<string> {
+    if (!isTauri) return "Preview PnP rescan completed.";
+    return invoke<string>("scan_pnp_devices");
+  },
+
+  async repairDriverDevice(
+    deviceId: string,
+    action: DriverRepairAction
+  ): Promise<string> {
+    if (!isTauri) return `Preview ${action} completed for ${deviceId}.`;
+    return invoke<string>("repair_driver_device", { deviceId, action });
   },
 
   // --- Phase 4: Security, Malware Finder & Quarantine ---
