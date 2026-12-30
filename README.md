@@ -75,7 +75,9 @@ pnpm --dir ui build
 
 ## Windows Release & Verification
 
-Push to `main`, push a `v*` tag, or trigger `.github/workflows/build-windows.yml` manually to compile the Windows x64 portable executable (`winspeedster.exe`), NSIS installer, and MSI package on `windows-latest`. Non-PR builds generate `SHA256SUMS.txt` and sign all outputs with GitHub Build Provenance Attestations (`actions/attest-build-provenance@v4`). Tag pushes (`v*`) publish a GitHub Release automatically.
+Push to `main`, push a `v*` tag, or trigger `.github/workflows/build-windows.yml` manually to compile the Windows x64 portable executable (`winspeedster.exe`), NSIS installer, and MSI package on `windows-latest`. Both installers detect existing versions for in-place upgrades or repairs while keeping settings, history, driver backups, and quarantine intact. The NSIS installer (`-setup.exe`) supports Hungarian and English prompts. See [CHANGELOG.md](CHANGELOG.md) for release notes.
+
+Non-PR builds generate `SHA256SUMS.txt` and sign all outputs with GitHub Build Provenance Attestations (`actions/attest-build-provenance@v4`). Tag pushes (`v*`) publish a GitHub Release automatically with notes extracted from `CHANGELOG.md`.
 
 Verify a downloaded Windows binary with the GitHub CLI:
 

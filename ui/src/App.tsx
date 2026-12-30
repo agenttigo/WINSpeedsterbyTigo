@@ -180,7 +180,7 @@ function AppShell() {
         theme={settings.theme}
         onToggleTheme={handleToggleTheme}
         isMockMode={overview?.isMockMode ?? false}
-        appVersion={overview?.appVersion ?? "0.1.0"}
+        appVersion={overview?.appVersion ?? "0.2.0"}
         overviewLoaded={overviewLoaded}
         dict={dict}
       />
@@ -271,7 +271,7 @@ function AppShell() {
           <div className={paneClass("settings")}>
             <SettingsView
               settings={settings}
-              appVersion={overview?.appVersion ?? "0.1.0"}
+              appVersion={overview?.appVersion ?? "0.2.0"}
               onSave={handleSaveSettings}
               onRefreshSettings={refreshSettings}
               dict={dict}

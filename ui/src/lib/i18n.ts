@@ -171,6 +171,12 @@ const hu = {
   aboutTitle: "Névjegy",
   aboutDesc:
     "WINSpeedster by Tigo: reklámmentes Windows karbantartó Rust és Tauri v2 alapokon.",
+  changelogTitle: "Újdonságok",
+  changelogItems: [
+    "Javítva a Windows Update driverlista beolvasása (PowerShell 5.1 egyelemes JSON válasz).",
+    "Hibás és problémás driverek megoldási asszisztense (hibakódok, gyártói és Microsoft Catalog linkek, pnputil javítás).",
+    "Frissítés-érzékeny magyar/angol telepítő: felismeri az új telepítést, a frissítést és a javítást.",
+  ],
 
   // Optimizer (Phase 2)
   optTitle: "Gyorsító & Rendszeroptimalizáló",
@@ -540,6 +546,12 @@ const en: typeof hu = {
   aboutTitle: "About",
   aboutDesc:
     "WINSpeedster by Tigo: ad-free Windows maintenance utility built on Rust and Tauri v2.",
+  changelogTitle: "What's new",
+  changelogItems: [
+    "Fixed Windows Update driver list parsing for single-element PowerShell 5.1 JSON responses.",
+    "Added a driver troubleshooting assistant with error-code fixes, vendor/Catalog links, and pnputil repair actions.",
+    "Added an upgrade-aware HU/EN installer that distinguishes clean installs, upgrades, and repairs.",
+  ],
 
   // Optimizer (Phase 2)
   optTitle: "Optimizer & Debloater",

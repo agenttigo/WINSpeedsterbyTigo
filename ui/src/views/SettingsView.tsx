@@ -303,25 +303,37 @@ export function SettingsView({
         </div>
       </section>
 
-      {/* About */}
-      <section className="glass-panel flex items-center gap-4 rounded-[var(--ws-radius-card)] p-6">
-        <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-[14px] bg-[#111114] ring-1 ring-black/15 dark:ring-white/15">
-          <img
-            src={tigerMark}
-            alt=""
-            className="h-9 w-9 scale-110 object-contain"
-          />
+      {/* About & What's New */}
+      <section className="glass-panel space-y-4 rounded-[var(--ws-radius-card)] p-6">
+        <div className="flex items-center gap-4">
+          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-[14px] bg-[#111114] ring-1 ring-black/15 dark:ring-white/15">
+            <img
+              src={tigerMark}
+              alt=""
+              className="h-9 w-9 scale-110 object-contain"
+            />
+          </div>
+          <div>
+            <h2 className="text-[14px] font-semibold text-[var(--ws-ink)]">
+              {dict.aboutTitle}{" "}
+              <span className="font-mono text-[11.5px] font-normal text-[var(--ws-ink-muted)]">
+                v{appVersion}
+              </span>
+            </h2>
+            <p className="mt-0.5 text-[13px] text-[var(--ws-ink-secondary)]">
+              {dict.aboutDesc}
+            </p>
+          </div>
         </div>
-        <div>
-          <h2 className="text-[14px] font-semibold text-[var(--ws-ink)]">
-            {dict.aboutTitle}{" "}
-            <span className="font-mono text-[11.5px] font-normal text-[var(--ws-ink-muted)]">
-              v{appVersion}
-            </span>
-          </h2>
-          <p className="mt-0.5 text-[13px] text-[var(--ws-ink-secondary)]">
-            {dict.aboutDesc}
-          </p>
+        <div className="border-t border-[var(--ws-glass-border)] pt-3.5">
+          <h3 className="text-[12.5px] font-semibold text-[var(--ws-ink)]">
+            {dict.changelogTitle} (v{appVersion})
+          </h3>
+          <ul className="mt-1.5 list-disc space-y-1 pl-5 text-[12.5px] text-[var(--ws-ink-secondary)]">
+            {dict.changelogItems.map((item, idx) => (
+              <li key={idx}>{item}</li>
+            ))}
+          </ul>
         </div>
       </section>
     </div>

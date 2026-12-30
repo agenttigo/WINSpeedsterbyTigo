@@ -129,6 +129,13 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Checkout changelog
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            CHANGELOG.md
+
       - name: Download build artifacts
         uses: actions/download-artifact@v4
         with:
@@ -141,12 +148,30 @@ jobs:
             sort -u release-assets/SHA256SUMS.txt -o release-assets/SHA256SUMS.txt
           fi
 
+      - name: Extract release notes from CHANGELOG.md
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          VER="${TAG_NAME#v}"
+          awk -v ver="## [$VER]" '
+            index($0, ver) == 1 { flag=1; next }
+            /^## \[/ && flag { exit }
+            flag { print }
+          ' CHANGELOG.md > release_notes.md || true
+          cat release_notes.md
+
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           TAG_NAME: ${{ github.ref_name }}
         run: |
-          gh release create "$TAG_NAME" release-assets/* \
-            --title "WINSpeedster $TAG_NAME" \
-            --generate-notes
+          if [ -s release_notes.md ]; then
+            gh release create "$TAG_NAME" release-assets/* \
+              --title "WINSpeedster $TAG_NAME" \
+              --notes-file release_notes.md
+          else
+            gh release create "$TAG_NAME" release-assets/* \
+              --title "WINSpeedster $TAG_NAME" \
+              --generate-notes
+          fi

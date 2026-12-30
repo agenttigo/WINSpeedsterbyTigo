@@ -66,7 +66,7 @@ const mockOverview: SystemOverview = {
   helperAvailable: true,
   isMockMode: true,
   platformLabel: "Browser UI Preview",
-  appVersion: "0.1.0",
+  appVersion: "0.2.0",
 };
 
 const mockCleanerScan: CleanerScanResult = {
