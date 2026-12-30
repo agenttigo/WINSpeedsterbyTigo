@@ -142,11 +142,12 @@ jobs:
           path: release-assets
           merge-multiple: true
 
-      - name: Deduplicate SHA-256 checksums
+      - name: Flatten release assets
         run: |
-          if [ -f release-assets/SHA256SUMS.txt ]; then
-            sort -u release-assets/SHA256SUMS.txt -o release-assets/SHA256SUMS.txt
-          fi
+          mkdir -p release-flat
+          find release-assets -type f ! -name 'SHA256SUMS.txt' -exec cp {} release-flat/ \;
+          find release-assets -type f -name 'SHA256SUMS.txt' -exec cat {} + | sort -u > release-flat/SHA256SUMS.txt
+          ls -lh release-flat
 
       - name: Extract release notes from CHANGELOG.md
         env:
@@ -166,12 +167,14 @@ jobs:
           GITHUB_REPOSITORY: ${{ github.repository }}
           TAG_NAME: ${{ github.ref_name }}
         run: |
-          if [ -s release_notes.md ]; then
-            gh release create "$TAG_NAME" release-assets/* \
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" release-flat/* --clobber
+          elif [ -s release_notes.md ]; then
+            gh release create "$TAG_NAME" release-flat/* \
               --title "WINSpeedster $TAG_NAME" \
               --notes-file release_notes.md
           else
-            gh release create "$TAG_NAME" release-assets/* \
+            gh release create "$TAG_NAME" release-flat/* \
               --title "WINSpeedster $TAG_NAME" \
               --generate-notes
           fi
