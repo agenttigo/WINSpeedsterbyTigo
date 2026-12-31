@@ -28,3 +28,6 @@ pnpm-debug.log*
 *.pfx
 settings.json
 vt_key.*
+
+# Local SpannerCG index cache
+.spannercg/

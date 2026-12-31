@@ -4,10 +4,11 @@
 
 | Version | Supported |
 | --- | --- |
-| 0.4.x | Yes |
-| 0.3.x | Upgrade to 0.4.x |
-| 0.2.x | Upgrade to 0.4.x |
-| 0.1.x | Upgrade to 0.4.x |
+| 0.5.x | Yes |
+| 0.4.x | Upgrade to 0.5.x |
+| 0.3.x | Upgrade to 0.5.x |
+| 0.2.x | Upgrade to 0.5.x |
+| 0.1.x | Upgrade to 0.5.x |
 
 ## Reporting a Vulnerability
 
@@ -19,8 +20,9 @@ Include reproduction steps, the affected version, and whether the issue requires
 
 ## Security Controls
 
+- **Single-Instance, Cancellation & Diagnostics (`v0.5.0`):** `tauri-plugin-single-instance` prevents concurrent app instances from racing on local state files or helper IPC. Long-running scans and admin repairs support cooperative cancellation (`cancel_operation`, allowlisted ops, `ws-helper` symlink-safe `cancel.flag` watcher, Windows Job Object process tree termination, bounded 1 MB pipe draining, and non-overlapping repair locking). Local diagnostic logs (`ws.log` and `ws.log.1`, up to 2 MB) redact secret values and user profile paths, neutralize control/bidi characters, rate-limit UI error reports, and validate export paths against ADS, trailing dots/spaces, symlink ancestors, and protected directories.
 - **Privilege Separation (`CWE-250`):** The Tauri GUI runs unprivileged (`asInvoker`) and delegates admin actions on demand to a narrow, offline helper binary (`ws-helper.exe`) launched via UAC (`ShellExecuteExW` `"runas"`). The helper compiles without any HTTP/TLS stack (`ws-security` with `default-features = false`), resolves strictly as a sibling of the main executable, stores IPC files inside the user's private local cache directory with `FILE_SHARE_READ` request locking across the UAC prompt, validates that `request.json` and `response.json` share one real non-symlink parent folder, re-validates every request argument (rejecting `hkcu:` in `UninstallProgram` and `SetStartupEnabled`, non-admin tweaks, protected services, empty batches, invalid driver/quarantine IDs, and out-of-root leftover paths), and exits immediately after executing one command.
-- **Protected Machine Vaults & Binary Resolution:** On Windows, installers use `perMachine` mode (`Program Files`) instead of user-writable `currentUser` directories. Quarantine, driver backup, and restore point cache vaults live under `%PROGRAMDATA%\WINSpeedster\` with admin-only write ACLs (`icacls.exe`: SYSTEM and Administrators full control, Authenticated Users read-only). System executables (`icacls.exe`, `powershell.exe`, `pnputil.exe`, `sfc.exe`, `DISM.exe`, `netsh.exe`, `ipconfig.exe`, `msiexec.exe`) resolve via OS-kernel `GetSystemDirectoryW` rather than trusting `SystemRoot`.
+- **Protected Machine Vaults & Binary Resolution:** On Windows, installers use `perMachine` mode (`Program Files`) instead of user-writable `currentUser` directories, and interactive uninstall checks `FILE_ATTRIBUTE_REPARSE_POINT` before prompting to remove `%PROGRAMDATA%\WINSpeedster\`. Quarantine, driver backup, and restore point cache vaults live under `%PROGRAMDATA%\WINSpeedster\` with admin-only write ACLs (`icacls.exe`: SYSTEM and Administrators full control, Authenticated Users read-only). System executables (`icacls.exe`, `powershell.exe`, `pnputil.exe`, `sfc.exe`, `DISM.exe`, `netsh.exe`, `ipconfig.exe`, `msiexec.exe`) resolve via OS-kernel `GetSystemDirectoryW` rather than trusting `SystemRoot`.
 - **Content Security Policy and Navigation Guard:** Tauri enforces a strict CSP (`default-src 'self'`, `script-src 'self'`, `object-src 'none'`, `frame-ancestors 'none'`) and blocks navigation outside the local app origin.
 - **IPC Validation:** Privileged Tauri commands validate batch sizes, path syntax, symlinks, service names, AppX identifiers, winget IDs, registry program IDs, and driver backup IDs before executing system operations. PowerShell commands pass dynamic values through environment variables (`$env:WS_*`) instead of script string interpolation.
 - **Protected Paths, Leftover Removal & Undo Safety:** File deletion, duplicate cleanup, leftover cleanup, and quarantine reject symlinks, ancestor junctions (`has_reparse_ancestor_from`), UNC/device paths, parent-directory traversal, Win32 trailing dots/spaces, and protected paths (`Windows` except `Windows\Temp\` and `Windows\SoftwareDistribution\Download\`, `Program Files`, `%PROGRAMDATA%\WINSpeedster\`, `Microsoft\Crypto`, `Package Cache`, DPAPI `Protect`/`Credentials`, and POSIX system roots). Admin leftover deletion in `ws-helper` is strictly confined to `%PROGRAMDATA%`, while user-scoped leftovers run unprivileged. Service undo operations only allow services in the allowlisted safe catalog.

@@ -6,6 +6,7 @@ import {
   DownloadSimple,
   Eye,
   EyeSlash,
+  FileArrowDown,
   FloppyDisk,
   FolderPlus,
   Plus,
@@ -27,6 +28,9 @@ import type { AppSettings, AppUpdateInfo, Lang, Theme } from "../lib/types";
 interface SettingsViewProps {
   settings: AppSettings;
   appVersion: string;
+  isPortable?: boolean;
+  updateInfo?: AppUpdateInfo | null;
+  onUpdateInfoChange?: (info: AppUpdateInfo | null) => void;
   onSave: (next: AppSettings) => Promise<void>;
   onRefreshSettings: () => Promise<void>;
   lang: Lang;
@@ -36,6 +40,9 @@ interface SettingsViewProps {
 export function SettingsView({
   settings,
   appVersion,
+  isPortable = false,
+  updateInfo: controlledUpdateInfo,
+  onUpdateInfoChange,
   onSave,
   onRefreshSettings,
   lang,
@@ -45,14 +52,44 @@ export function SettingsView({
   const [vtKey, setVtKey] = useState("");
   const [showVtKey, setShowVtKey] = useState(false);
   const [savingKey, setSavingKey] = useState(false);
-  const [updateInfo, setUpdateInfo] = useState<AppUpdateInfo | null>(null);
+  const [localUpdateInfo, setLocalUpdateInfo] = useState<AppUpdateInfo | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [downloadingUpdate, setDownloadingUpdate] = useState(false);
   const [confirmUpdateOpen, setConfirmUpdateOpen] = useState(false);
   const [updateError, setUpdateError] = useState<string | null>(null);
+  const [exportingLog, setExportingLog] = useState(false);
+  const [diagError, setDiagError] = useState<string | null>(null);
   const vtTitleId = useId();
   const vtDescId = useId();
+  const autoUpdDescId = useId();
   const { pushToast } = useToast();
+
+  const updateInfo =
+    controlledUpdateInfo !== undefined ? controlledUpdateInfo : localUpdateInfo;
+  const setUpdateInfo = (next: AppUpdateInfo | null) => {
+    setLocalUpdateInfo(next);
+    onUpdateInfoChange?.(next);
+  };
+
+  const handleExportLog = async () => {
+    if (exportingLog) return;
+    setExportingLog(true);
+    setDiagError(null);
+    try {
+      const res = await api.saveDiagnosticLog(dict.diagSaveDialogTitle);
+      if (res) {
+        pushToast({
+          title: dict.diagExportedToast,
+          detail: res.path,
+          tone: "success",
+        });
+      }
+    } catch (e) {
+      setDiagError(String(e));
+    } finally {
+      setExportingLog(false);
+    }
+  };
 
   const handleCheckUpdate = async () => {
     setCheckingUpdate(true);
@@ -210,6 +247,26 @@ export function SettingsView({
             checked={settings.autoRestorePoint}
             label={dict.autoRpLabel}
             onChange={(next) => commit({ ...settings, autoRestorePoint: next })}
+          />
+        </div>
+
+        <div className="flex items-start justify-between gap-4 border-t border-[var(--ws-glass-border)] pt-5">
+          <div>
+            <div className="text-[14px] font-semibold text-[var(--ws-ink)]">
+              {dict.autoCheckUpdatesLabel}
+            </div>
+            <div
+              id={autoUpdDescId}
+              className="mt-0.5 text-[12.5px] text-[var(--ws-ink-muted)]"
+            >
+              {dict.autoCheckUpdatesDesc}
+            </div>
+          </div>
+          <GlassSwitch
+            checked={settings.autoCheckUpdates}
+            label={dict.autoCheckUpdatesLabel}
+            describedBy={autoUpdDescId}
+            onChange={(next) => commit({ ...settings, autoCheckUpdates: next })}
           />
         </div>
       </section>
@@ -385,6 +442,14 @@ export function SettingsView({
           </button>
         </div>
 
+        {isPortable && (
+          <InlineBanner
+            tone="info"
+            title={dict.updPortableNoticeTitle}
+            body={dict.updPortableNoticeBody}
+          />
+        )}
+
         {checkingUpdate && (
           <LoadingActivityBar
             variant="compact"
@@ -493,6 +558,49 @@ export function SettingsView({
         )}
       </section>
 
+      {/* Diagnostics & Local Log Export */}
+      <section className="glass-panel space-y-3 rounded-[var(--ws-radius-card)] p-6">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="text-[14.5px] font-semibold text-[var(--ws-ink)]">
+              {dict.diagTitle}
+            </h2>
+            <p className="mt-0.5 text-[12.5px] text-[var(--ws-ink-muted)]">
+              {dict.diagDesc}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={handleExportLog}
+            aria-disabled={exportingLog || undefined}
+            aria-busy={exportingLog || undefined}
+            className={`btn-ghost inline-flex items-center gap-1.5 px-3.5 py-2 text-[12.5px] font-semibold ${
+              exportingLog ? "cursor-wait opacity-60" : ""
+            }`}
+          >
+            <FileArrowDown size={14} aria-hidden="true" />
+            {dict.diagExportBtn}
+          </button>
+        </div>
+
+        {exportingLog && (
+          <LoadingActivityBar
+            variant="compact"
+            tone="obsidian"
+            title={dict.diagExportingLabel}
+          />
+        )}
+
+        {diagError && (
+          <InlineBanner
+            tone="error"
+            body={diagError}
+            onDismiss={() => setDiagError(null)}
+            dismissLabel={dict.close}
+          />
+        )}
+      </section>
+
       {/* About & What's New */}
       <section className="glass-panel space-y-4 rounded-[var(--ws-radius-card)] p-6">
         <div className="flex items-center gap-4">
@@ -536,6 +644,7 @@ export function SettingsView({
             ? [
                 `v${updateInfo.currentVersion} → v${updateInfo.latestVersion}`,
                 updateInfo.installerName ?? "x64-setup.exe",
+                ...(isPortable ? [dict.updPortableHighlight] : []),
               ]
             : []
         }

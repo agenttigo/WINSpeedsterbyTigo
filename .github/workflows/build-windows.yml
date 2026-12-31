@@ -51,6 +51,9 @@ jobs:
       - name: Install frontend dependencies
         run: pnpm --dir ui install --frozen-lockfile
 
+      - name: Run frontend unit tests
+        run: pnpm --dir ui test
+
       - name: Build frontend
         run: pnpm --dir ui build
 
@@ -66,6 +69,15 @@ jobs:
           cargo build --release --target x86_64-pc-windows-msvc -p ws-helper --locked
           New-Item -ItemType Directory -Force -Path "src-tauri/binaries" | Out-Null
           Copy-Item "target/x86_64-pc-windows-msvc/release/ws-helper.exe" "src-tauri/binaries/ws-helper-x86_64-pc-windows-msvc.exe" -Force
+
+      - name: Verify ws-helper binary selftest
+        shell: pwsh
+        run: |
+          $out = & "target/x86_64-pc-windows-msvc/release/ws-helper.exe" --selftest
+          if ($LASTEXITCODE -ne 0 -or $out -notmatch "ws-helper ok") {
+            throw "ws-helper --selftest failed: $out"
+          }
+          Write-Output $out
 
       - name: Build Windows portable exe and installers
         run: cargo tauri build --config src-tauri/tauri.release.conf.json --target x86_64-pc-windows-msvc --bundles nsis,msi -- --locked

@@ -5,12 +5,16 @@ use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Instant;
 use uuid::Uuid;
 use walkdir::WalkDir;
 use ws_cleaner::is_protected_path;
 use ws_platform::SystemProvider;
-use ws_types::{SecurityScanMode, SecurityScanResult, ThreatFinding, ThreatSeverity, ThreatSource};
+use ws_types::{
+    SecurityScanMode, SecurityScanResult, ThreatFinding, ThreatSeverity, ThreatSource,
+    CANCELLED_ERR,
+};
 
 const MAX_SCAN_FILE_BYTES: u64 = 25 * 1024 * 1024;
 const CONTENT_SAMPLE_BYTES: usize = 2 * 1024 * 1024;
@@ -113,6 +117,12 @@ fn inspect_file(path: &Path, rules: &[ThreatRule]) -> Vec<ThreatFinding> {
         return findings;
     }
 
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return findings;
+    };
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return findings;
+    }
     let Ok(file) = File::open(path) else {
         return findings;
     };
@@ -159,9 +169,16 @@ fn inspect_file(path: &Path, rules: &[ThreatRule]) -> Vec<ThreatFinding> {
     findings
 }
 
-fn collect_files(roots: &[(PathBuf, Option<usize>)], whitelist: &[String]) -> Vec<PathBuf> {
+fn collect_files(
+    roots: &[(PathBuf, Option<usize>)],
+    whitelist: &[String],
+    cancel: &AtomicBool,
+) -> Result<Vec<PathBuf>, String> {
     let mut files = Vec::new();
     for (root, max_depth) in roots {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(CANCELLED_ERR.to_string());
+        }
         if files.len() >= MAX_COLLECTED_FILES {
             break;
         }
@@ -176,6 +193,9 @@ fn collect_files(roots: &[(PathBuf, Option<usize>)], whitelist: &[String]) -> Ve
             .follow_root_links(false)
             .max_depth(max_depth.unwrap_or(DEFAULT_MAX_SCAN_DEPTH));
         for entry in walker.into_iter().filter_map(Result::ok) {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(CANCELLED_ERR.to_string());
+            }
             if files.len() >= MAX_COLLECTED_FILES {
                 break;
             }
@@ -193,7 +213,38 @@ fn collect_files(roots: &[(PathBuf, Option<usize>)], whitelist: &[String]) -> Ve
             }
         }
     }
+    Ok(files)
+}
+
+fn scan_collected_files<F>(
+    files: &[PathBuf],
+    rules: &[ThreatRule],
+    cancel: &AtomicBool,
+    on_progress: &F,
+) -> Result<Vec<ThreatFinding>, String>
+where
+    F: Fn(u64, u64) + Sync,
+{
+    let total = files.len() as u64;
+    let done = AtomicUsize::new(0);
+    let step = (total / 40).max(1);
     files
+        .par_iter()
+        .map(|p| {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(CANCELLED_ERR.to_string());
+            }
+            let findings = inspect_file(p, rules);
+            let cur = (done.fetch_add(1, Ordering::Relaxed) + 1) as u64;
+            if cur == 1 || cur == total || cur % step == 0 {
+                on_progress(cur, total);
+            }
+            Ok(findings)
+        })
+        .try_reduce(Vec::new, |mut acc, mut part| {
+            acc.append(&mut part);
+            Ok(acc)
+        })
 }
 
 fn sort_findings(findings: &mut [ThreatFinding]) {
@@ -201,18 +252,32 @@ fn sort_findings(findings: &mut [ThreatFinding]) {
 }
 
 pub fn scan_directory(root: &Path, whitelist: &[String]) -> Result<SecurityScanResult, String> {
-    if !root.exists() {
-        return Err(format!("Scan path does not exist: {}", root.display()));
+    let cancel = AtomicBool::new(false);
+    scan_directory_cancellable(root, whitelist, &cancel, |_, _| {})
+}
+
+pub fn scan_directory_cancellable<F>(
+    root: &Path,
+    whitelist: &[String],
+    cancel: &AtomicBool,
+    on_progress: F,
+) -> Result<SecurityScanResult, String>
+where
+    F: Fn(u64, u64) + Sync,
+{
+    if cancel.load(Ordering::Relaxed) {
+        return Err(CANCELLED_ERR.to_string());
+    }
+    let root_meta = std::fs::symlink_metadata(root)
+        .map_err(|_| format!("Scan path does not exist: {}", root.display()))?;
+    if root_meta.file_type().is_symlink() || !root_meta.is_dir() {
+        return Err("Scan path must be a real directory (symlinks are not permitted).".to_string());
     }
     let start = Instant::now();
     let rules = load_rules();
-    let files = collect_files(&[(root.to_path_buf(), None)], whitelist);
+    let files = collect_files(&[(root.to_path_buf(), None)], whitelist, cancel)?;
     let scanned_files = files.len() as u64;
-
-    let mut findings: Vec<ThreatFinding> = files
-        .par_iter()
-        .flat_map(|p| inspect_file(p, &rules))
-        .collect();
+    let mut findings = scan_collected_files(&files, &rules, cancel, &on_progress)?;
     sort_findings(&mut findings);
 
     Ok(SecurityScanResult {
@@ -229,6 +294,22 @@ pub fn run_quick_scan(
     provider: &dyn SystemProvider,
     whitelist: &[String],
 ) -> Result<SecurityScanResult, String> {
+    let cancel = AtomicBool::new(false);
+    run_quick_scan_cancellable(provider, whitelist, &cancel, |_, _| {})
+}
+
+pub fn run_quick_scan_cancellable<F>(
+    provider: &dyn SystemProvider,
+    whitelist: &[String],
+    cancel: &AtomicBool,
+    on_progress: F,
+) -> Result<SecurityScanResult, String>
+where
+    F: Fn(u64, u64) + Sync,
+{
+    if cancel.load(Ordering::Relaxed) {
+        return Err(CANCELLED_ERR.to_string());
+    }
     let start = Instant::now();
     let rules = load_rules();
     let mut roots = Vec::new();
@@ -244,13 +325,9 @@ pub fn run_quick_scan(
             }
         }
     }
-    let files = collect_files(&roots, whitelist);
+    let files = collect_files(&roots, whitelist, cancel)?;
     let scanned_files = files.len() as u64;
-
-    let mut findings: Vec<ThreatFinding> = files
-        .par_iter()
-        .flat_map(|p| inspect_file(p, &rules))
-        .collect();
+    let mut findings = scan_collected_files(&files, &rules, cancel, &on_progress)?;
     sort_findings(&mut findings);
 
     Ok(SecurityScanResult {

@@ -6,9 +6,10 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Instant, UNIX_EPOCH};
 use walkdir::WalkDir;
-use ws_types::{DuplicateGroup, DuplicateScanResult, FileEntry};
+use ws_types::{DuplicateGroup, DuplicateScanResult, FileEntry, CANCELLED_ERR};
 
 const PARTIAL_WINDOW: usize = 4096;
 const MAX_WALK_DEPTH: usize = 32;
@@ -40,11 +41,14 @@ fn partial_hash(path: &Path, size: u64) -> Option<String> {
     Some(to_hex(&hasher.finalize()))
 }
 
-fn full_hash(path: &Path) -> Option<String> {
+fn full_hash(path: &Path, cancel: &AtomicBool) -> Option<String> {
     let mut file = File::open(path).ok()?;
     let mut hasher = Sha256::new();
     let mut buf = [0u8; 65_536];
     loop {
+        if cancel.load(Ordering::Relaxed) {
+            return None;
+        }
         let n = file.read(&mut buf).ok()?;
         if n == 0 {
             break;
@@ -96,6 +100,23 @@ pub fn find_duplicates_with_progress<F>(
 where
     F: Fn(u64, u64, &str, &str, Option<String>),
 {
+    let cancel = AtomicBool::new(false);
+    find_duplicates_with_progress_cancellable(root, min_size_bytes, whitelist, &cancel, on_progress)
+}
+
+pub fn find_duplicates_with_progress_cancellable<F>(
+    root: &Path,
+    min_size_bytes: u64,
+    whitelist: &[String],
+    cancel: &AtomicBool,
+    on_progress: F,
+) -> Result<DuplicateScanResult, String>
+where
+    F: Fn(u64, u64, &str, &str, Option<String>),
+{
+    if cancel.load(Ordering::Relaxed) {
+        return Err(CANCELLED_ERR.to_string());
+    }
     let root_meta = std::fs::symlink_metadata(root)
         .map_err(|_| format!("Path does not exist: {}", root.display()))?;
     if root_meta.file_type().is_symlink() || !root_meta.is_dir() {
@@ -123,6 +144,9 @@ where
         .take(MAX_WALK_ENTRIES)
         .filter_map(Result::ok)
     {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(CANCELLED_ERR.to_string());
+        }
         if !entry.file_type().is_file() {
             continue;
         }
@@ -152,21 +176,32 @@ where
         "2/3: Fast partial hash pre-filter (head and tail 4 KB)",
         Some(format!("{} csoport / groups", size_candidates.len())),
     );
-    let partial_groups: Vec<(u64, Vec<PathBuf>)> = size_candidates
+    let partial_groups_res: Result<Vec<(u64, Vec<PathBuf>)>, String> = size_candidates
         .into_par_iter()
-        .flat_map(|(size, paths)| {
+        .map(|(size, paths)| {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(CANCELLED_ERR.to_string());
+            }
             let mut map: HashMap<String, Vec<PathBuf>> = HashMap::new();
             for p in paths {
+                if cancel.load(Ordering::Relaxed) {
+                    return Err(CANCELLED_ERR.to_string());
+                }
                 if let Some(h) = partial_hash(&p, size) {
                     map.entry(h).or_default().push(p);
                 }
             }
-            map.into_values()
+            Ok(map
+                .into_values()
                 .filter(|g| g.len() > 1)
                 .map(|g| (size, g))
-                .collect::<Vec<_>>()
+                .collect::<Vec<_>>())
         })
-        .collect();
+        .try_reduce(Vec::new, |mut acc, mut part| {
+            acc.append(&mut part);
+            Ok(acc)
+        });
+    let partial_groups = partial_groups_res?;
 
     // Stage 3: Full SHA-256 verification
     on_progress(
@@ -176,16 +211,26 @@ where
         "3/3: Full SHA-256 verification",
         Some(format!("{} jelölt csoport / candidates", partial_groups.len())),
     );
-    let mut groups: Vec<DuplicateGroup> = partial_groups
+    let groups_res: Result<Vec<DuplicateGroup>, String> = partial_groups
         .into_par_iter()
-        .flat_map(|(size, paths)| {
+        .map(|(size, paths)| {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(CANCELLED_ERR.to_string());
+            }
             let mut map: HashMap<String, Vec<PathBuf>> = HashMap::new();
             for p in paths {
-                if let Some(h) = full_hash(&p) {
+                if cancel.load(Ordering::Relaxed) {
+                    return Err(CANCELLED_ERR.to_string());
+                }
+                if let Some(h) = full_hash(&p, cancel) {
                     map.entry(h).or_default().push(p);
                 }
             }
-            map.into_iter()
+            if cancel.load(Ordering::Relaxed) {
+                return Err(CANCELLED_ERR.to_string());
+            }
+            Ok(map
+                .into_iter()
                 .filter(|(_, g)| g.len() > 1)
                 .map(|(hash, mut g)| {
                     g.sort();
@@ -198,9 +243,13 @@ where
                         files,
                     }
                 })
-                .collect::<Vec<_>>()
+                .collect::<Vec<_>>())
         })
-        .collect();
+        .try_reduce(Vec::new, |mut acc, mut part| {
+            acc.append(&mut part);
+            Ok(acc)
+        });
+    let mut groups = groups_res?;
 
     groups.sort_by(|a, b| b.wasted_bytes.cmp(&a.wasted_bytes));
     let total_duplicate_files = groups

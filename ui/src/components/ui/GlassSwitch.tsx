@@ -2,6 +2,7 @@ interface GlassSwitchProps {
   checked: boolean;
   disabled?: boolean;
   label: string;
+  describedBy?: string;
   onChange: (next: boolean) => void;
 }
 
@@ -9,6 +10,7 @@ export function GlassSwitch({
   checked,
   disabled = false,
   label,
+  describedBy,
   onChange,
 }: GlassSwitchProps) {
   return (
@@ -17,6 +19,7 @@ export function GlassSwitch({
       role="switch"
       aria-checked={checked}
       aria-label={label}
+      aria-describedby={describedBy}
       disabled={disabled}
       onClick={() => onChange(!checked)}
       className={`relative inline-flex h-[24px] w-[44px] shrink-0 cursor-pointer items-center rounded-full border transition-all duration-200 disabled:cursor-not-allowed disabled:opacity-45 ${

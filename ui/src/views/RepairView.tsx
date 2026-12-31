@@ -15,7 +15,7 @@ import { CopyButton } from "../components/ui/Controls";
 import { InlineBanner } from "../components/ui/InlineBanner";
 import { LoadingActivityBar, PageHeader } from "../components/ui/Primitives";
 import { useToast } from "../components/ui/ToastProvider";
-import { api } from "../lib/api";
+import { api, isCancelledError } from "../lib/api";
 import type { Dict } from "../lib/i18n";
 import type { SystemRepairAction, SystemRepairResult } from "../lib/types";
 
@@ -27,10 +27,12 @@ interface RepairViewProps {
 
 export function RepairView({ isElevated, onChanged, dict }: RepairViewProps) {
   const [runningAction, setRunningAction] = useState<SystemRepairAction | null>(null);
+  const [cancelling, setCancelling] = useState(false);
   const [confirmNetOpen, setConfirmNetOpen] = useState(false);
   const [result, setResult] = useState<SystemRepairResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const outputRef = useRef<HTMLElement>(null);
+  const triggerRefs = useRef<Partial<Record<SystemRepairAction, HTMLButtonElement | null>>>({});
   const { pushToast } = useToast();
 
   const tools: {
@@ -84,24 +86,39 @@ export function RepairView({ isElevated, onChanged, dict }: RepairViewProps) {
   }, [result]);
 
   const executeRepair = async (action: SystemRepairAction) => {
+    setConfirmNetOpen(false);
     setRunningAction(action);
+    setCancelling(false);
     setError(null);
     setResult(null);
+    let wasCancelled = false;
     try {
       const res = await api.runSystemRepair(action);
       setResult(res);
-      setConfirmNetOpen(false);
       await onChanged();
       pushToast({
         title: res.success ? dict.repDoneToast : dict.repWarnToast,
         tone: res.success ? "success" : "info",
       });
     } catch (e) {
-      setError(String(e));
-      setConfirmNetOpen(false);
+      if (isCancelledError(e)) {
+        wasCancelled = true;
+        pushToast({ title: dict.opCancelledToast, tone: "info", durationMs: 2600 });
+      } else {
+        setError(String(e));
+      }
     } finally {
       setRunningAction(null);
+      setCancelling(false);
+      if (wasCancelled) {
+        window.setTimeout(() => triggerRefs.current[action]?.focus(), 0);
+      }
     }
+  };
+
+  const handleCancelRepair = () => {
+    setCancelling(true);
+    void api.cancelOperation("system_repair").catch(() => {});
   };
 
   const activeTool = tools.find((t) => t.id === runningAction);
@@ -143,6 +160,9 @@ export function RepairView({ isElevated, onChanged, dict }: RepairViewProps) {
               ? dict.repLongWaitHint
               : undefined
           }
+          onCancel={handleCancelRepair}
+          cancelLabel={cancelling ? dict.cancellingOpLabel : dict.cancelOpBtn}
+          cancelling={cancelling}
         />
       )}
 
@@ -178,6 +198,9 @@ export function RepairView({ isElevated, onChanged, dict }: RepairViewProps) {
 
               <div className="flex justify-end">
                 <button
+                  ref={(el) => {
+                    triggerRefs.current[id] = el;
+                  }}
                   type="button"
                   disabled={!isElevated || runningAction !== null}
                   aria-busy={isRunning}

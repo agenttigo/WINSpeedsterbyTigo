@@ -38,6 +38,7 @@ export interface SystemOverview {
   disks: DiskInfo[];
   isElevated: boolean;
   helperAvailable?: boolean;
+  isPortable?: boolean;
   isMockMode: boolean;
   platformLabel: string;
   appVersion: string;
@@ -189,6 +190,13 @@ export interface AppSettings {
   autoRestorePoint: boolean;
   whitelistPaths: string[];
   hasVirustotalApiKey: boolean;
+  autoCheckUpdates: boolean;
+}
+
+export interface DiagnosticExportResult {
+  path: string;
+  bytesWritten: number;
+  lineCount: number;
 }
 
 export type RecommendationSeverity = "good" | "info" | "warning";

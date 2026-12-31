@@ -98,14 +98,55 @@ pub fn validate_settings(settings: &AppSettings) -> Result<(), String> {
         if trimmed.is_empty() || trimmed.len() > 4096 || trimmed.chars().any(|c| c.is_control()) {
             return Err("Invalid whitelist path entry.".to_string());
         }
-        let norm = trimmed.replace('\\', "/");
-        let stripped = norm.trim_end_matches('/');
-        if stripped.is_empty()
-            || (stripped.len() == 2
-                && stripped.as_bytes()[0].is_ascii_alphabetic()
-                && stripped.as_bytes()[1] == b':')
-        {
+        if trimmed.starts_with(r"\\") || trimmed.starts_with("//") {
+            return Err("UNC and device paths cannot be added to the whitelist.".to_string());
+        }
+        let p = PathBuf::from(trimmed);
+        if !p.is_absolute() || p.components().any(|c| matches!(c, Component::ParentDir)) {
+            return Err("Whitelist paths must be absolute without parent traversal.".to_string());
+        }
+        let norm = trimmed.replace('\\', "/").to_ascii_lowercase();
+        let segs: Vec<&str> = norm
+            .split('/')
+            .map(|s| s.trim_end_matches(['.', ' ']))
+            .filter(|s| !s.is_empty())
+            .collect();
+        if segs.is_empty() || (segs.len() == 1 && segs[0].len() == 2 && segs[0].ends_with(':')) {
             return Err("Root paths cannot be added to the whitelist.".to_string());
+        }
+        let joined = format!("/{}", segs.join("/"));
+        let without_drive = if segs[0].len() == 2 && segs[0].ends_with(':') {
+            joined.strip_prefix(&format!("/{}", segs[0])).unwrap_or(&joined)
+        } else {
+            &joined
+        };
+        let is_broad = matches!(
+            without_drive,
+            "/users"
+                | "/home"
+                | "/windows"
+                | "/windows/temp"
+                | "/programdata"
+                | "/program files"
+                | "/program files (x86)"
+        ) || {
+            let parts: Vec<&str> = without_drive.split('/').filter(|s| !s.is_empty()).collect();
+            (parts.len() == 2 && matches!(parts[0], "users" | "home"))
+                || (parts.len() == 3
+                    && parts[0] == "users"
+                    && matches!(parts[2], "appdata" | "desktop" | "documents" | "downloads"))
+                || (parts.len() == 4
+                    && parts[0] == "users"
+                    && parts[2] == "appdata"
+                    && parts[3] == "local")
+                || (parts.len() == 5
+                    && parts[0] == "users"
+                    && parts[2] == "appdata"
+                    && parts[3] == "local"
+                    && parts[4] == "temp")
+        };
+        if is_broad {
+            return Err("Overly broad system or user-profile directories cannot be added to the whitelist.".to_string());
         }
     }
     Ok(())

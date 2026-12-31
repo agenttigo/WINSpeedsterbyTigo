@@ -1,4 +1,5 @@
 import { useEffect, useId, useState } from "react";
+import { X } from "@phosphor-icons/react";
 
 export interface LoadingActivityBarProps {
   title: string;
@@ -10,6 +11,9 @@ export interface LoadingActivityBarProps {
   variant?: "panel" | "embedded" | "compact";
   tone?: "crimson" | "obsidian";
   showElapsed?: boolean;
+  onCancel?: () => void;
+  cancelLabel?: string;
+  cancelling?: boolean;
   className?: string;
 }
 
@@ -48,6 +52,9 @@ export function LoadingActivityBar({
   variant = "panel",
   tone = "crimson",
   showElapsed = true,
+  onCancel,
+  cancelLabel,
+  cancelling = false,
   className = "",
 }: LoadingActivityBarProps) {
   const labelId = useId();
@@ -76,8 +83,8 @@ export function LoadingActivityBar({
 
   return (
     <div className={`${containerClass} space-y-2 ${className}`}>
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex min-w-0 flex-1 items-start gap-2.5">
+      <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
+        <div className="flex min-w-[200px] flex-1 items-start gap-2.5">
           {/* Decorative live indicator dot sits outside aria-live */}
           <span
             aria-hidden="true"
@@ -93,7 +100,7 @@ export function LoadingActivityBar({
             />
           </span>
 
-          {/* Screen readers announce ONLY operation stage title changes (never rapid detail ticks) */}
+          {/* Screen readers announce operation stage changes (and cancelling state) */}
           <div className="min-w-0 flex-1">
             <div
               id={labelId}
@@ -104,7 +111,7 @@ export function LoadingActivityBar({
                 variant === "compact" ? "text-[12.5px]" : "text-[13.5px]"
               } font-semibold leading-snug text-[var(--ws-ink)]`}
             >
-              {title}
+              {cancelling && cancelLabel ? `${title} (${cancelLabel})` : title}
             </div>
             {secondaryText && (
               <div className="mt-0.5 truncate text-[12px] leading-snug text-[var(--ws-ink-muted)]">
@@ -114,7 +121,7 @@ export function LoadingActivityBar({
           </div>
         </div>
 
-        {/* Elapsed timer & batch counter sit OUTSIDE aria-live to prevent SR spam */}
+        {/* Elapsed timer, batch counter & cancel action sit OUTSIDE aria-live to prevent SR spam */}
         <div className="tabular-nums shrink-0 flex items-center gap-2 pt-0.5 text-[11.5px] font-medium text-[var(--ws-ink-muted)]">
           {isDeterminate && (
             <span className="font-semibold text-[var(--ws-ink)]">
@@ -123,6 +130,21 @@ export function LoadingActivityBar({
           )}
           {showElapsed && (
             <span aria-hidden="true">{formatElapsed(elapsedSec)}</span>
+          )}
+          {onCancel && cancelLabel && (
+            <button
+              type="button"
+              onClick={() => {
+                if (!cancelling) onCancel();
+              }}
+              aria-disabled={cancelling || undefined}
+              className={`btn-ghost ml-1 inline-flex min-h-[28px] items-center gap-1 rounded-[8px] px-2.5 py-1.5 text-[11.5px] font-semibold ${
+                cancelling ? "cursor-wait opacity-60" : ""
+              }`}
+            >
+              <X size={12} aria-hidden="true" />
+              {cancelLabel}
+            </button>
           )}
         </div>
       </div>

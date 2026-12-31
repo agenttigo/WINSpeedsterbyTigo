@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Archive,
   ArrowCounterClockwise,
@@ -18,8 +18,9 @@ import { InlineBanner } from "../components/ui/InlineBanner";
 import { EmptyState, PageHeader, SkeletonList } from "../components/ui/Primitives";
 import { SegmentedControl } from "../components/ui/SegmentedControl";
 import { useToast } from "../components/ui/ToastProvider";
-import { api } from "../lib/api";
+import { api, isCancelledError } from "../lib/api";
 import { formatBytes, formatDateTime, safeHttpsUrl, shortPath } from "../lib/format";
+import { useProgressEvent } from "../lib/useProgressEvent";
 import type { Dict } from "../lib/i18n";
 import type {
   DefenderStatus,
@@ -35,6 +36,8 @@ import type {
 
 interface SecurityViewProps {
   onChanged: () => Promise<void>;
+  whitelistPaths?: string[];
+  onAddWhitelistPath?: (path: string) => Promise<void>;
   lang: Lang;
   dict: Dict;
 }
@@ -48,7 +51,13 @@ function severityBadgeClass(sev: ThreatSeverity): string {
   return "bg-[var(--ws-pill-bg)] text-[var(--ws-ink-secondary)]";
 }
 
-export function SecurityView({ onChanged, lang, dict }: SecurityViewProps) {
+export function SecurityView({
+  onChanged,
+  whitelistPaths = [],
+  onAddWhitelistPath,
+  lang,
+  dict,
+}: SecurityViewProps) {
   const [subTab, setSubTab] = useState<SecSubTab>("scan");
   const [mode, setMode] = useState<SecurityScanMode>("quick");
   const [customPath, setCustomPath] = useState("");
@@ -68,8 +77,12 @@ export function SecurityView({ onChanged, lang, dict }: SecurityViewProps) {
   const [hashResult, setHashResult] = useState<HashLookupResult | null>(null);
 
   const [busy, setBusy] = useState<string | null>(null);
+  const [cancellingScan, setCancellingScan] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const scanBtnRef = useRef<HTMLButtonElement>(null);
+  const whitelistedBadgeRefs = useRef<Record<string, HTMLSpanElement | null>>({});
   const { pushToast } = useToast();
+  const scanProgress = useProgressEvent("security_scan", busy === "scan");
 
   const loadDefenderAndAudit = useCallback(async () => {
     setBusy("audit");
@@ -112,7 +125,9 @@ export function SecurityView({ onChanged, lang, dict }: SecurityViewProps) {
 
   const handleRunScan = async () => {
     setBusy("scan");
+    setCancellingScan(false);
     setError(null);
+    let wasCancelled = false;
     try {
       const res = await api.runSecurityScan(
         mode,
@@ -121,9 +136,40 @@ export function SecurityView({ onChanged, lang, dict }: SecurityViewProps) {
       setScanResult(res);
       await onChanged();
     } catch (e) {
-      setError(String(e));
+      if (isCancelledError(e)) {
+        wasCancelled = true;
+        pushToast({ title: dict.opCancelledToast, tone: "info", durationMs: 2600 });
+      } else {
+        setError(String(e));
+      }
     } finally {
       setBusy(null);
+      setCancellingScan(false);
+      if (wasCancelled) {
+        window.setTimeout(() => scanBtnRef.current?.focus(), 0);
+      }
+    }
+  };
+
+  const handleCancelScan = () => {
+    setCancellingScan(true);
+    void api.cancelOperation("security_scan").catch(() => {});
+  };
+
+  const handleWhitelistFinding = async (finding: ThreatFinding) => {
+    if (!finding.filePath || !onAddWhitelistPath) return;
+    setError(null);
+    try {
+      await onAddWhitelistPath(finding.filePath);
+      pushToast({
+        title: `${dict.secWhitelistedToast} ${shortPath(finding.filePath, 48)}`,
+        tone: "success",
+      });
+      window.setTimeout(() => {
+        whitelistedBadgeRefs.current[finding.id]?.focus();
+      }, 0);
+    } catch (e) {
+      setError(String(e));
     }
   };
 
@@ -351,6 +397,7 @@ export function SecurityView({ onChanged, lang, dict }: SecurityViewProps) {
             )}
 
             <button
+              ref={scanBtnRef}
               type="button"
               onClick={handleRunScan}
               disabled={busy !== null || (mode === "customFolder" && !customPath.trim())}
@@ -369,13 +416,18 @@ export function SecurityView({ onChanged, lang, dict }: SecurityViewProps) {
             <SkeletonList
               count={4}
               activity={{
-                title:
-                  mode === "quick"
-                    ? dict.progressSecQuick
-                    : mode === "customFolder"
-                    ? dict.progressSecCustom
-                    : dict.progressSecDefender,
+                title: scanProgress
+                  ? lang === "hu"
+                    ? scanProgress.stageHu
+                    : scanProgress.stageEn
+                  : mode === "quick"
+                  ? dict.progressSecQuick
+                  : mode === "customFolder"
+                  ? dict.progressSecCustom
+                  : dict.progressSecDefender,
                 detail: mode === "customFolder" ? customPath : undefined,
+                current: scanProgress?.current ?? undefined,
+                total: scanProgress?.total ?? undefined,
                 longWaitHint:
                   mode === "quick"
                     ? dict.progressSecQuickHint
@@ -383,6 +435,9 @@ export function SecurityView({ onChanged, lang, dict }: SecurityViewProps) {
                     ? dict.progressSecCustomHint
                     : dict.progressSecDefenderHint,
                 tone: "crimson",
+                onCancel: mode !== "defenderQuick" ? handleCancelScan : undefined,
+                cancelLabel: cancellingScan ? dict.cancellingOpLabel : dict.cancelOpBtn,
+                cancelling: cancellingScan,
               }}
             />
           ) : (
@@ -441,19 +496,43 @@ export function SecurityView({ onChanged, lang, dict }: SecurityViewProps) {
                           </div>
                         </div>
 
-                        <div className="flex shrink-0 items-center gap-2">
+                        <div className="flex shrink-0 flex-wrap items-center gap-2">
                           {f.sha256 && (
                             <button
                               type="button"
+                              aria-label={`${dict.secCloudCheckBtn}: ${f.title}`}
                               onClick={() => handleHashLookup(f.sha256!)}
                               className="btn-ghost px-3 py-1.5 text-[12px] font-semibold"
                             >
                               {dict.secCloudCheckBtn}
                             </button>
                           )}
+                          {f.filePath && onAddWhitelistPath && (
+                            whitelistPaths.includes(f.filePath) ? (
+                              <span
+                                ref={(el) => {
+                                  whitelistedBadgeRefs.current[f.id] = el;
+                                }}
+                                tabIndex={-1}
+                                className="rounded-[8px] bg-[var(--ws-pill-bg)] px-2.5 py-1.5 text-[11.5px] font-semibold text-[var(--ws-ink-muted)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ws-red)]"
+                              >
+                                {dict.secWhitelistedBadge}
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                aria-label={`${dict.secWhitelistBtn}: ${f.title}`}
+                                onClick={() => handleWhitelistFinding(f)}
+                                className="btn-ghost px-3 py-1.5 text-[12px] font-semibold"
+                              >
+                                {dict.secWhitelistBtn}
+                              </button>
+                            )
+                          )}
                           {f.canQuarantine && f.filePath && (
                             <button
                               type="button"
+                              aria-label={`${dict.secQuarantineBtn}: ${f.title}`}
                               onClick={() => setQuarantineTarget(f)}
                               className="btn-red px-3 py-1.5 text-[12px] font-semibold"
                             >
@@ -483,7 +562,7 @@ export function SecurityView({ onChanged, lang, dict }: SecurityViewProps) {
             <button
               type="button"
               onClick={loadDefenderAndAudit}
-              disabled={busy === "audit"}
+              disabled={busy !== null}
               className="btn-dark inline-flex items-center gap-2 px-4 py-2 text-[13px] font-semibold"
             >
               <ArrowsClockwise
@@ -726,7 +805,7 @@ export function SecurityView({ onChanged, lang, dict }: SecurityViewProps) {
               />
               <button
                 type="button"
-                disabled={busy === "hash" || !hashInput.trim()}
+                disabled={busy !== null || !hashInput.trim()}
                 onClick={() => handleHashLookup()}
                 className="btn-dark inline-flex items-center gap-2 px-4 py-2 text-[13px] font-semibold"
               >

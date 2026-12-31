@@ -24,7 +24,7 @@ export function InlineBanner({
   const toneCls =
     tone === "error" || tone === "warning"
       ? "border-[var(--ws-red-ring)] bg-[var(--ws-red-soft)] text-[var(--ws-red-text)]"
-      : "border-[var(--ws-glass-border)] bg-[var(--ws-panel-bg)] text-[var(--ws-ink)]";
+      : "border-[var(--ws-input-border)] bg-[var(--ws-subtle-bg)] text-[var(--ws-ink)]";
 
   return (
     <div

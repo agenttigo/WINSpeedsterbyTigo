@@ -526,6 +526,14 @@ pub fn run_system_repair(
     provider.run_system_repair(action)
 }
 
+pub fn run_system_repair_cancellable(
+    provider: &dyn SystemProvider,
+    action: SystemRepairAction,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<SystemRepairResult, String> {
+    provider.run_system_repair_cancellable(action, cancel)
+}
+
 pub fn apply_undo(provider: &dyn SystemProvider, payload: &UndoPayload) -> Result<(), String> {
     match payload {
         UndoPayload::StartupToggle {

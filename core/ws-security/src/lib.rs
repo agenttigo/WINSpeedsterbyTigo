@@ -9,7 +9,10 @@ pub use quarantine::{
     default_quarantine_root, delete_quarantine_entry, list_quarantine, quarantine_file,
     restore_quarantine_entry,
 };
-pub use scanner::{compute_sha256, run_defender_scan, run_quick_scan, scan_directory};
+pub use scanner::{
+    compute_sha256, run_defender_scan, run_quick_scan, run_quick_scan_cancellable, scan_directory,
+    scan_directory_cancellable,
+};
 
 #[cfg(test)]
 mod tests {
@@ -116,5 +119,24 @@ mod tests {
         let res = lookup_sha256(eicar, None).unwrap();
         assert_eq!(res.verdict, ws_types::HashLookupVerdict::Malicious);
         assert_eq!(res.positives, 1);
+    }
+
+    #[test]
+    fn scanner_supports_cancellation_and_whitelist_exclusion() {
+        use std::sync::atomic::AtomicBool;
+        let dir = temp_dir("cancel_wl");
+        let dbl = dir.join("invoice.pdf.exe");
+        fs::write(&dbl, b"harmless stub").unwrap();
+
+        let wl = vec![dbl.to_string_lossy().to_string()];
+        let wl_res = scan_directory(&dir, &wl).unwrap();
+        assert_eq!(wl_res.scanned_files, 0);
+        assert!(wl_res.findings.is_empty());
+
+        let cancel = AtomicBool::new(true);
+        let err = scan_directory_cancellable(&dir, &[], &cancel, |_, _| {}).unwrap_err();
+        assert!(err.starts_with("WS_CANCELLED"));
+
+        let _ = fs::remove_dir_all(dir);
     }
 }

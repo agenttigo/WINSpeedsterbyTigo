@@ -16,7 +16,7 @@ import { InlineBanner } from "../components/ui/InlineBanner";
 import { EmptyState, PageHeader, SkeletonList } from "../components/ui/Primitives";
 import { SegmentedControl } from "../components/ui/SegmentedControl";
 import { useToast } from "../components/ui/ToastProvider";
-import { api } from "../lib/api";
+import { api, isCancelledError } from "../lib/api";
 import { formatBytes } from "../lib/format";
 import { useProgressEvent } from "../lib/useProgressEvent";
 import type { Dict } from "../lib/i18n";
@@ -51,11 +51,13 @@ export function CleanerView({
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [scanning, setScanning] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
   const [cleaning, setCleaning] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [lastResult, setLastResult] = useState<CleanExecutionResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const appliedScanAt = useRef<string | null>(null);
+  const analyzeBtnRef = useRef<HTMLButtonElement>(null);
   const { pushToast } = useToast();
   const scanProgress = useProgressEvent("cleaner_scan", scanning);
   const cleanProgress = useProgressEvent("cleaner_exec", cleaning);
@@ -75,16 +77,32 @@ export function CleanerView({
 
   const runScan = async () => {
     setScanning(true);
+    setCancelling(false);
     setError(null);
     setLastResult(null);
+    let wasCancelled = false;
     try {
       const res = await api.scanCleaner();
       onScanUpdate(res);
     } catch (e) {
-      setError(String(e));
+      if (isCancelledError(e)) {
+        wasCancelled = true;
+        pushToast({ title: dict.opCancelledToast, tone: "info", durationMs: 2600 });
+      } else {
+        setError(String(e));
+      }
     } finally {
       setScanning(false);
+      setCancelling(false);
+      if (wasCancelled) {
+        window.setTimeout(() => analyzeBtnRef.current?.focus(), 0);
+      }
     }
+  };
+
+  const handleCancelScan = () => {
+    setCancelling(true);
+    void api.cancelOperation("cleaner_scan").catch(() => {});
   };
 
   const handleReseedMock = async () => {
@@ -221,6 +239,7 @@ export function CleanerView({
             )}
 
             <button
+              ref={analyzeBtnRef}
               type="button"
               onClick={runScan}
               disabled={scanning || cleaning}
@@ -375,6 +394,9 @@ export function CleanerView({
             total: scanProgress?.total ?? undefined,
             longWaitHint: dict.progressCleanerScanHint,
             tone: "crimson",
+            onCancel: handleCancelScan,
+            cancelLabel: cancelling ? dict.cancellingOpLabel : dict.cancelOpBtn,
+            cancelling,
           }}
         />
       ) : !scanResult ? (

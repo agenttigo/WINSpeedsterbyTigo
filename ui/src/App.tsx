@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Sidebar } from "./components/Sidebar";
 import { ToastProvider, useToast } from "./components/ui/ToastProvider";
 import { api } from "./lib/api";
 import { getDict } from "./lib/i18n";
 import type {
   AppSettings,
+  AppUpdateInfo,
   CleanerScanResult,
   HistoryEntry,
   NavTab,
@@ -45,7 +47,13 @@ function AppShell() {
     autoRestorePoint: false,
     whitelistPaths: [],
     hasVirustotalApiKey: false,
+    autoCheckUpdates: true,
   });
+  const [updateInfo, setUpdateInfo] = useState<AppUpdateInfo | null>(null);
+  const autoCheckedRef = useRef(false);
+  const settingsRef = useRef<AppSettings>(settings);
+  settingsRef.current = settings;
+  const settingsSaveQueueRef = useRef<Promise<void>>(Promise.resolve());
   const [overview, setOverview] = useState<SystemOverview | null>(null);
   const [overviewLoaded, setOverviewLoaded] = useState(false);
   const [smartScan, setSmartScan] = useState<SmartScanSummary | null>(null);
@@ -115,7 +123,18 @@ function AppShell() {
   useEffect(() => {
     api
       .getSettings()
-      .then((s) => setSettings(s))
+      .then((s) => {
+        setSettings(s);
+        if (s.autoCheckUpdates && !autoCheckedRef.current) {
+          autoCheckedRef.current = true;
+          api
+            .checkAppUpdate()
+            .then((info) => setUpdateInfo(info))
+            .catch(() => {
+              // Silent background check: ignore offline/private-repo errors
+            });
+        }
+      })
       .catch(() => {
         // Keep defaults on transient settings read error
       });
@@ -135,9 +154,31 @@ function AppShell() {
   }, []);
 
   const handleSaveSettings = async (next: AppSettings) => {
-    setSettings(next);
     await api.saveSettings(next);
+    settingsRef.current = next;
+    setSettings(next);
   };
+
+  const handleAddWhitelistPath = useCallback(
+    async (rawPath: string) => {
+      const value = rawPath.trim();
+      if (!value) return;
+      const run = settingsSaveQueueRef.current.then(async () => {
+        const current = settingsRef.current;
+        if (current.whitelistPaths.includes(value)) return;
+        const next: AppSettings = {
+          ...current,
+          whitelistPaths: [...current.whitelistPaths, value],
+        };
+        await api.saveSettings(next);
+        settingsRef.current = next;
+        setSettings(next);
+      });
+      settingsSaveQueueRef.current = run.catch(() => {});
+      return run;
+    },
+    []
+  );
 
   const handleToggleLang = async () => {
     const nextLang = settings.language === "hu" ? "en" : "hu";
@@ -189,8 +230,10 @@ function AppShell() {
         theme={settings.theme}
         onToggleTheme={handleToggleTheme}
         isMockMode={overview?.isMockMode ?? false}
-        appVersion={overview?.appVersion ?? "0.4.0"}
+        appVersion={overview?.appVersion ?? "0.5.0"}
         overviewLoaded={overviewLoaded}
+        hasUpdate={Boolean(updateInfo?.updateAvailable)}
+        latestVersion={updateInfo?.latestVersion}
         dict={dict}
       />
 
@@ -262,6 +305,8 @@ function AppShell() {
           <div className={paneClass("security")}>
             <SecurityView
               onChanged={refreshRollback}
+              whitelistPaths={settings.whitelistPaths}
+              onAddWhitelistPath={handleAddWhitelistPath}
               lang={settings.language}
               dict={dict}
             />
@@ -298,7 +343,10 @@ function AppShell() {
           <div className={paneClass("settings")}>
             <SettingsView
               settings={settings}
-              appVersion={overview?.appVersion ?? "0.4.0"}
+              appVersion={overview?.appVersion ?? "0.5.0"}
+              isPortable={overview?.isPortable ?? false}
+              updateInfo={updateInfo}
+              onUpdateInfoChange={setUpdateInfo}
               onSave={handleSaveSettings}
               onRefreshSettings={refreshSettings}
               lang={settings.language}
@@ -313,9 +361,11 @@ function AppShell() {
 
 export function App() {
   return (
-    <ToastProvider>
-      <AppShell />
-    </ToastProvider>
+    <ErrorBoundary>
+      <ToastProvider>
+        <AppShell />
+      </ToastProvider>
+    </ErrorBoundary>
   );
 }
 

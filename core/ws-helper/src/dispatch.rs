@@ -20,24 +20,82 @@ fn validate_whitelist(list: &[String]) -> Result<(), String> {
         if trimmed.is_empty() || trimmed.len() > 4096 || trimmed.chars().any(|c| c.is_control()) {
             return Err("Invalid whitelist entry.".to_string());
         }
-        let norm = trimmed.replace('\\', "/");
-        let stripped = norm.trim_end_matches('/');
-        if stripped.is_empty()
-            || (stripped.len() == 2
-                && stripped.as_bytes()[0].is_ascii_alphabetic()
-                && stripped.as_bytes()[1] == b':')
+        if trimmed.starts_with(r"\\") || trimmed.starts_with("//") {
+            return Err("UNC and device paths cannot be added to the whitelist.".to_string());
+        }
+        let p = Path::new(trimmed);
+        if !p.is_absolute()
+            || p.components()
+                .any(|c| matches!(c, std::path::Component::ParentDir))
         {
+            return Err("Whitelist entries must be absolute without parent traversal.".to_string());
+        }
+        let norm = trimmed.replace('\\', "/").to_ascii_lowercase();
+        let segs: Vec<&str> = norm
+            .split('/')
+            .map(|s| s.trim_end_matches(['.', ' ']))
+            .filter(|s| !s.is_empty())
+            .collect();
+        if segs.is_empty() || (segs.len() == 1 && segs[0].len() == 2 && segs[0].ends_with(':')) {
             return Err("Root paths cannot be added to the whitelist.".to_string());
+        }
+        let joined = format!("/{}", segs.join("/"));
+        let without_drive = if segs[0].len() == 2 && segs[0].ends_with(':') {
+            joined
+                .strip_prefix(&format!("/{}", segs[0]))
+                .unwrap_or(&joined)
+        } else {
+            &joined
+        };
+        let is_broad = matches!(
+            without_drive,
+            "/users"
+                | "/home"
+                | "/windows"
+                | "/windows/temp"
+                | "/programdata"
+                | "/program files"
+                | "/program files (x86)"
+        ) || {
+            let parts: Vec<&str> = without_drive.split('/').filter(|s| !s.is_empty()).collect();
+            (parts.len() == 2 && matches!(parts[0], "users" | "home"))
+                || (parts.len() == 3
+                    && parts[0] == "users"
+                    && matches!(parts[2], "appdata" | "desktop" | "documents" | "downloads"))
+                || (parts.len() == 4
+                    && parts[0] == "users"
+                    && parts[2] == "appdata"
+                    && parts[3] == "local")
+                || (parts.len() == 5
+                    && parts[0] == "users"
+                    && parts[2] == "appdata"
+                    && parts[3] == "local"
+                    && parts[4] == "temp")
+        };
+        if is_broad {
+            return Err(
+                "Overly broad system or user-profile directories cannot be added to the whitelist."
+                    .to_string(),
+            );
         }
     }
     Ok(())
 }
 
-/// Executes a single strictly validated request inside the elevated helper boundary.
-/// Every argument is re-validated here so the helper never trusts the unprivileged GUI.
 pub fn dispatch_request(
     provider: &dyn SystemProvider,
     req: HelperRequest,
+) -> Result<serde_json::Value, String> {
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    dispatch_request_cancellable(provider, req, &cancel)
+}
+
+/// Executes a single strictly validated request inside the elevated helper boundary with cooperative cancellation.
+/// Every argument is re-validated here so the helper never trusts the unprivileged GUI.
+pub fn dispatch_request_cancellable(
+    provider: &dyn SystemProvider,
+    req: HelperRequest,
+    cancel: &std::sync::atomic::AtomicBool,
 ) -> Result<serde_json::Value, String> {
     match req {
         HelperRequest::ListRestorePoints => {
@@ -273,7 +331,7 @@ pub fn dispatch_request(
             serde_json::to_value(res).map_err(|e| e.to_string())
         }
         HelperRequest::RunSystemRepair { action } => {
-            let res = ws_optimizer::run_system_repair(provider, action)?;
+            let res = ws_optimizer::run_system_repair_cancellable(provider, action, cancel)?;
             serde_json::to_value(res).map_err(|e| e.to_string())
         }
     }

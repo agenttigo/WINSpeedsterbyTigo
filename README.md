@@ -2,7 +2,7 @@
 
 WINSpeedster is a lightweight Windows maintenance utility built with Rust, Tauri v2, React 19, TypeScript, and Tailwind CSS. Closing the app leaves zero background processes running.
 
-## Implemented (v0.4.0)
+## Implemented (v0.5.0)
 
 - **Overview & Smart Scan:** Live CPU, memory, and drive usage alongside a transparent health score tied to disk pressure, cache size, memory usage, restore points, high-impact startup apps, driver error codes, and security audit warnings, with real-time `ws://progress` stage updates.
 - **Deep Cleaner:** 15 JSON-defined rules covering Windows temporary files, thumbnails, DirectX shaders, crash dumps, error reports, Recycle Bin, browser caches (cache only, never passwords or cookies), and dev/gaming caches. Includes OS protection guards and a custom whitelist.
@@ -25,7 +25,7 @@ WINSpeedster is a lightweight Windows maintenance utility built with Rust, Tauri
   - Opt-in SHA-256 hash lookup using VirusTotal v3 (with optional API key) or public MalwareBazaar. Files are never uploaded automatically.
   - Reversible XOR-neutralized quarantine (`.qbin`) with streaming 64 KB I/O, SHA-256 restore verification, and OS/whitelist protection guards.
 - **Windows System Repair:** Built-in `sfc /scannow` (UTF-16LE console decoding), `DISM /Online /Cleanup-Image /RestoreHealth`, network stack reset (`netsh winsock` + `int ip reset` + `flushdns`), and SSD-filtered `Optimize-Volume -ReTrim` routed through `ws-helper.exe` with a 20-minute timeout.
-- **Safety, Rollback & In-App Updater:** Action history log with 1-click Undo for startup, tweak, service, and DNS changes, System Restore Point management (Admin-ACL read cache plus explicit UAC refresh), and an in-app GitHub Releases updater in Settings with strict HTTPS checks and mandatory `SHA256SUMS.txt` verification.
+- **Safety, Rollback, Diagnostics & In-App Updater:** Single-instance window locking, React `ErrorBoundary`, action history log with 1-click Undo, System Restore Point management (Admin-ACL read cache plus explicit UAC refresh), rotated local diagnostic logs (`ws.log`) with export in Settings, cooperative Cancel on long-running scans and repairs, and an in-app GitHub Releases updater with optional silent startup badge, portable mode notice, strict HTTPS checks, and mandatory `SHA256SUMS.txt` verification.
 - **Bilingual UI:** Hungarian (`HU`) and English (`EN`) with a light Liquid Glass theme (white/black/red) and dark mode toggle.
 
 ## Security Hardening
@@ -64,6 +64,9 @@ cd WINSpeedsterbyTigo
 
 # Install frontend dependencies
 pnpm --dir ui install --frozen-lockfile
+
+# Run frontend tests
+pnpm --dir ui test
 
 # Run Rust tests
 cargo test --workspace --locked

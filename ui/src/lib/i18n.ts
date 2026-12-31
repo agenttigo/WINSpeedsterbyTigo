@@ -179,11 +179,35 @@ const hu = {
     "WINSpeedster by Tigo: reklámmentes Windows karbantartó Rust és Tauri v2 alapokon.",
   changelogTitle: "Újdonságok",
   changelogItems: [
-    "Valós idejű Rust -> UI folyamatjelző események (ws://progress) Smart Scan, Takarító, Tárhely-elemző, Duplikátumkereső és Driver telepítés közben.",
-    "Alkalmazáson belüli frissítéskereső a Beállításokban: GitHub Releases ellenőrzés és kötelező SHA-256 ellenőrzés telepítés előtt.",
-    "Mély Programeltávolító a Gyorsítóban: Win32 programok eltávolítása és biztonságos AppData/ProgramData maradékkeresés.",
-    "Új Rendszerjavítás nézet: sfc /scannow, DISM /RestoreHealth, hálózat-visszaállítás és SSD TRIM.",
+    "Egypéldányos működés (single-instance), React Error Boundary és rotált diagnosztikai napló (ws.log) exportálása a Beállításokban.",
+    "Megszakítható hosszú műveletek: Megszakítás gomb a Takarítóban, Tárhely-elemzőben, Duplikátumkeresőben, Kártevőkeresőben és Rendszerjavítóban.",
+    "Telepítő-finomhangolás: futó alkalmazás szabályos lezárása frissítéskor, eltávolításkor választható %PROGRAMDATA% mentéstörlés.",
+    "Indításkori csendes frissítésjelzés az oldalsávon, hordozható mód tájékoztató és gyors Fehérlistára gomb a biztonsági találatoknál.",
+    "Automatizált frontend tesztek (Vitest) és ws-helper CLI integrációs ellenőrzés a CI-ban.",
   ],
+
+  // Stability, Cancellation & Diagnostics (v0.5.0)
+  cancelOpBtn: "Megszakítás",
+  cancellingOpLabel: "Megszakítás...",
+  opCancelledToast: "A művelet megszakítva.",
+  autoCheckUpdatesLabel: "Frissítések automatikus ellenőrzése induláskor",
+  autoCheckUpdatesDesc:
+    "Csendes háttérellenőrzés a GitHub Releases API-n; új verzió esetén jelvény jelenik meg az oldalsávon.",
+  updBadgeLabel: "Új verzió érhető el",
+  updPortableNoticeTitle: "Hordozható (portable) mód észlelve",
+  updPortableNoticeBody:
+    "A beépített frissítő a szabványos telepítőt (x64-setup.exe) tölti le és indítja el. A hordozható .exe fájlt a kiadási oldalról töltheted le kézzel.",
+  updPortableHighlight: "Telepítő indul hordozható mód helyett",
+  diagTitle: "Diagnosztika és naplózás",
+  diagDesc:
+    "Rotált helyi napló (legfeljebb 2 MB, API kulcsok és jelszavak nélkül). Hibajelentéshez exportáld egy fájlba.",
+  diagExportBtn: "Napló exportálása",
+  diagExportingLabel: "Diagnosztikai jelentés mentése",
+  diagExportedToast: "Diagnosztikai napló elmentve",
+  diagSaveDialogTitle: "Diagnosztikai napló mentése",
+  secWhitelistBtn: "Fehérlistára",
+  secWhitelistedToast: "Hozzáadva a kizárási listához:",
+  secWhitelistedBadge: "Fehérlistán",
 
   // Optimizer (Phase 2)
   optTitle: "Gyorsító & Rendszeroptimalizáló",
@@ -694,11 +718,35 @@ const en: typeof hu = {
     "WINSpeedster by Tigo: ad-free Windows maintenance utility built on Rust and Tauri v2.",
   changelogTitle: "What's new",
   changelogItems: [
-    "Added real-time Rust-to-UI progress events (ws://progress) for Smart Scan, Cleaner, Storage Map, Duplicate Finder, and Driver Install.",
-    "Added an in-app GitHub Release update checker in Settings with mandatory SHA-256 verification before launch.",
-    "Added a Deep Uninstaller tab in Optimizer with Win32 uninstall and safe AppData/ProgramData leftover scanning.",
-    "Added a System Repair view for sfc /scannow, DISM /RestoreHealth, network stack reset, and SSD ReTrim.",
+    "Added single-instance protection, a React Error Boundary, and a rotated diagnostic log (ws.log) with export in Settings.",
+    "Added cooperative cancellation for long-running operations in Cleaner, Storage Map, Duplicate Finder, Malware Finder, and System Repair.",
+    "Improved NSIS installer hooks to close running app instances before upgrade and ask before deleting %PROGRAMDATA% vaults on uninstall.",
+    "Added optional silent startup update check with sidebar badge, portable mode notice, and quick Whitelist action on security findings.",
+    "Added automated Vitest UI tests and ws-helper CLI integration checks in CI.",
   ],
+
+  // Stability, Cancellation & Diagnostics (v0.5.0)
+  cancelOpBtn: "Cancel",
+  cancellingOpLabel: "Cancelling...",
+  opCancelledToast: "Operation cancelled.",
+  autoCheckUpdatesLabel: "Check for updates on startup",
+  autoCheckUpdatesDesc:
+    "Runs a quiet GitHub Releases check at launch and shows a badge in the sidebar when a newer version is available.",
+  updBadgeLabel: "Update available",
+  updPortableNoticeTitle: "Portable mode detected",
+  updPortableNoticeBody:
+    "The built-in updater downloads and launches the standard installer (x64-setup.exe). Download the portable .exe manually from the release page.",
+  updPortableHighlight: "Runs installer instead of replacing portable exe",
+  diagTitle: "Diagnostics & Logging",
+  diagDesc:
+    "Rotated local log (up to 2 MB, secrets redacted). Export it to a file when reporting an issue.",
+  diagExportBtn: "Export log",
+  diagExportingLabel: "Saving diagnostic report",
+  diagExportedToast: "Diagnostic log saved",
+  diagSaveDialogTitle: "Save diagnostic log",
+  secWhitelistBtn: "Whitelist",
+  secWhitelistedToast: "Added to exclusion list:",
+  secWhitelistedBadge: "Whitelisted",
 
   // Optimizer (Phase 2)
   optTitle: "Optimizer & Debloater",

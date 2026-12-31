@@ -3,10 +3,12 @@ mod updater;
 mod validation;
 
 use commands::AppState;
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use tauri::Manager;
 use ws_cleaner::load_default_rules;
 use ws_platform::create_provider;
-use ws_rollback::RollbackStore;
+use ws_rollback::{DiagnosticLogger, RollbackStore};
 
 fn is_allowed_navigation(url: &tauri::Url) -> bool {
     let scheme = url.scheme();
@@ -31,20 +33,50 @@ fn is_allowed_navigation(url: &tauri::Url) -> bool {
 pub fn run() {
     let provider = create_provider();
     let rollback = Arc::new(RollbackStore::new_default());
+    let logger = Arc::new(DiagnosticLogger::new(rollback.data_dir()));
     let rules = load_default_rules();
+    logger.info(
+        "app",
+        &format!(
+            "startup version={} mock={} elevated={} helper={} portable={}",
+            env!("CARGO_PKG_VERSION"),
+            provider.is_mock_mode(),
+            provider.is_elevated(),
+            ws_helper::is_helper_available(),
+            ws_platform::detect_portable_mode()
+        ),
+    );
 
     let state = AppState {
         provider,
         rollback,
+        logger,
         rules,
         last_hash_lookup: Mutex::new(None),
+        cancel_tokens: Mutex::new(HashMap::new()),
+        frontend_log_limiter: Mutex::new((
+            std::time::Instant::now(),
+            0,
+            String::new(),
+            std::time::Instant::now() - std::time::Duration::from_secs(10),
+        )),
     };
 
     let nav_guard = tauri::plugin::Builder::<tauri::Wry>::new("nav-guard")
         .on_navigation(|_webview, url| is_allowed_navigation(url))
         .build();
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.unminimize();
+            let _ = window.show();
+            let _ = window.set_focus();
+        }
+    }));
+
+    builder
         .plugin(nav_guard)
         .plugin(tauri_plugin_dialog::init())
         .manage(state)
@@ -110,6 +142,10 @@ pub fn run() {
             commands::run_system_repair,
             commands::check_app_update,
             commands::download_and_launch_update,
+            // Phase 6 (v0.5.0): Cancellation & Diagnostics
+            commands::cancel_operation,
+            commands::log_frontend_error,
+            commands::export_diagnostic_log,
         ])
         .run(tauri::generate_context!())
         .expect("error while running WINSpeedster");

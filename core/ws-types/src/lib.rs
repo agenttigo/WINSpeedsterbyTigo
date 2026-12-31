@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+pub const CANCELLED_ERR: &str = "WS_CANCELLED: Operation cancelled by user.";
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DiskInfo {
@@ -31,6 +33,8 @@ pub struct SystemOverview {
     pub is_elevated: bool,
     #[serde(default)]
     pub helper_available: bool,
+    #[serde(default)]
+    pub is_portable: bool,
     pub is_mock_mode: bool,
     pub platform_label: String,
     pub app_version: String,
@@ -226,6 +230,10 @@ pub struct RestorePointInfo {
     pub is_mock: bool,
 }
 
+fn default_auto_check_updates() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
@@ -235,6 +243,8 @@ pub struct AppSettings {
     pub whitelist_paths: Vec<String>,
     #[serde(default)]
     pub has_virustotal_api_key: bool,
+    #[serde(default = "default_auto_check_updates")]
+    pub auto_check_updates: bool,
 }
 
 impl Default for AppSettings {
@@ -245,8 +255,17 @@ impl Default for AppSettings {
             auto_restore_point: false,
             whitelist_paths: Vec::new(),
             has_virustotal_api_key: false,
+            auto_check_updates: true,
         }
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiagnosticExportResult {
+    pub path: String,
+    pub bytes_written: u64,
+    pub line_count: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

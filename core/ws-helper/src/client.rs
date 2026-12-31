@@ -30,25 +30,37 @@ pub fn is_helper_available() -> bool {
 }
 
 pub fn invoke_elevated(req: &HelperRequest) -> Result<serde_json::Value, String> {
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    invoke_elevated_cancellable(req, &cancel)
+}
+
+pub fn invoke_elevated_cancellable(
+    req: &HelperRequest,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<serde_json::Value, String> {
     #[cfg(windows)]
     {
-        invoke_elevated_windows(req)
+        invoke_elevated_windows(req, cancel)
     }
     #[cfg(not(windows))]
     {
         let provider = ws_platform::create_provider();
-        crate::dispatch::dispatch_request(provider.as_ref(), req.clone())
+        crate::dispatch::dispatch_request_cancellable(provider.as_ref(), req.clone(), cancel)
     }
 }
 
 #[cfg(windows)]
-fn invoke_elevated_windows(req: &HelperRequest) -> Result<serde_json::Value, String> {
+fn invoke_elevated_windows(
+    req: &HelperRequest,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<serde_json::Value, String> {
     use std::io::Read;
     use std::os::windows::ffi::OsStrExt;
+    use std::sync::atomic::Ordering;
     use uuid::Uuid;
     use windows::core::PCWSTR;
-    use windows::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
-    use windows::Win32::System::Threading::WaitForSingleObject;
+    use windows::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0, WAIT_TIMEOUT};
+    use windows::Win32::System::Threading::{TerminateProcess, WaitForSingleObject};
     use windows::Win32::UI::Shell::{
         ShellExecuteExW, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
     };
@@ -63,8 +75,14 @@ fn invoke_elevated_windows(req: &HelperRequest) -> Result<serde_json::Value, Str
     let helper_exe = helper_binary_path()?;
     let ipc_base = directories::ProjectDirs::from("io", "tigo", "WINSpeedster")
         .map(|d| d.cache_dir().to_path_buf())
-        .unwrap_or_else(std::env::temp_dir);
+        .ok_or_else(|| "Cannot resolve private local cache directory for helper IPC.".to_string())?;
     let _ = fs::create_dir_all(&ipc_base);
+    if fs::symlink_metadata(&ipc_base)
+        .map(|m| m.file_type().is_symlink() || !m.is_dir())
+        .unwrap_or(true)
+    {
+        return Err("Helper IPC base directory must be a real directory.".to_string());
+    }
     let ipc_dir = ipc_base.join(format!("ws_helper_ipc_{}", Uuid::new_v4()));
     fs::create_dir(&ipc_dir).map_err(|e| format!("Failed to create IPC dir: {e}"))?;
 
@@ -139,13 +157,58 @@ fn invoke_elevated_windows(req: &HelperRequest) -> Result<serde_json::Value, Str
     }
 
     if !sei.hProcess.is_invalid() {
-        let wait_res = unsafe { WaitForSingleObject(sei.hProcess, wait_timeout_ms) };
+        let cancel_flag = ipc_dir.join("cancel.flag");
+        let start = std::time::Instant::now();
+        let max_wait = std::time::Duration::from_millis(wait_timeout_ms as u64);
+        let mut cancel_sent = false;
+        let mut cancel_sent_at: Option<std::time::Instant> = None;
+
+        let finished = loop {
+            let wait_res = unsafe { WaitForSingleObject(sei.hProcess, 250) };
+            if wait_res == WAIT_OBJECT_0 {
+                break true;
+            }
+            if wait_res != WAIT_TIMEOUT {
+                break false;
+            }
+            if cancel.load(Ordering::Relaxed) && !cancel_sent {
+                let _ = fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&cancel_flag);
+                cancel_sent = true;
+                cancel_sent_at = Some(std::time::Instant::now());
+            }
+            if let Some(sent_at) = cancel_sent_at {
+                if sent_at.elapsed() >= std::time::Duration::from_secs(10) {
+                    break false;
+                }
+            }
+            if start.elapsed() >= max_wait {
+                break false;
+            }
+        };
+        let mut terminated = false;
+        if !finished {
+            unsafe {
+                if TerminateProcess(sei.hProcess, 1).is_ok() {
+                    let _ = WaitForSingleObject(sei.hProcess, 3_000);
+                    terminated = true;
+                }
+            }
+        }
         unsafe {
             let _ = CloseHandle(sei.hProcess);
         }
-        if wait_res != WAIT_OBJECT_0 {
+        if !finished {
             drop(req_handle);
-            let _ = fs::remove_dir_all(&ipc_dir);
+            // Only remove IPC dir after helper exit is confirmed to avoid racing writes
+            if terminated {
+                let _ = fs::remove_dir_all(&ipc_dir);
+            }
+            if cancel_sent {
+                return Err(ws_types::CANCELLED_ERR.to_string());
+            }
             return Err("Elevated helper timed out.".to_string());
         }
     }

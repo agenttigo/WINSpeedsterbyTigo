@@ -3,28 +3,32 @@ use crate::validation::{
     validate_local_existing_path, validate_local_file_path, validate_settings, validate_text_label,
 };
 use chrono::Utc;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, State};
 use ws_cleaner::{
-    analyze_storage_with_progress as run_analyze_storage_progress,
+    analyze_storage_with_progress_cancellable as run_analyze_storage_cancellable,
     clean_rules_with_progress, delete_leftover_paths, delete_specific_files,
-    find_duplicates_with_progress as run_find_duplicates_progress,
-    scan_rules_with_progress,
+    find_duplicates_with_progress_cancellable as run_find_duplicates_cancellable,
+    scan_rules_with_progress, scan_rules_with_progress_cancellable,
 };
 use ws_helper::HelperRequest;
 use ws_platform::SystemProvider;
-use ws_rollback::RollbackStore;
+use ws_rollback::{DiagnosticLogger, RollbackStore};
 use ws_types::{
     AppSettings, AppUpdateInfo, AppxPackageItem, CleanExecutionResult, CleanerRule,
-    CleanerScanResult, DefenderStatus, DnsPreset, DownloadedUpdateInfo, DriverBackupInfo,
-    DriverInstallResult, DriverInventorySummary, DriverRepairAction, DriverUpdateItem,
-    DuplicateScanResult, HashLookupResult, HistoryEntry, InstalledProgram, LeftoverItem,
-    PersistenceAuditResult, ProgramScope, ProgressEvent, QuarantineEntry, Recommendation,
-    RecommendationSeverity, RestorePointInfo, SecurityScanMode, SecurityScanResult, ServiceItem,
-    ServiceProfile, ServiceStartType, SmartScanSummary, StartupImpact, StartupItem,
-    StorageAnalysisResult, SystemOverview, SystemRepairAction, SystemRepairResult, ThreatSeverity,
-    TweakItem, UndoPayload, WingetUpgradeItem, WingetUpgradeResult,
+    CleanerScanResult, DefenderStatus, DiagnosticExportResult, DnsPreset, DownloadedUpdateInfo,
+    DriverBackupInfo, DriverInstallResult, DriverInventorySummary, DriverRepairAction,
+    DriverUpdateItem, DuplicateScanResult, HashLookupResult, HistoryEntry, InstalledProgram,
+    LeftoverItem, PersistenceAuditResult, ProgramScope, ProgressEvent, QuarantineEntry,
+    Recommendation, RecommendationSeverity, RestorePointInfo, SecurityScanMode,
+    SecurityScanResult, ServiceItem, ServiceProfile, ServiceStartType, SmartScanSummary,
+    StartupImpact, StartupItem, StorageAnalysisResult, SystemOverview, SystemRepairAction,
+    SystemRepairResult, ThreatSeverity, TweakItem, UndoPayload, WingetUpgradeItem,
+    WingetUpgradeResult, CANCELLED_ERR,
 };
 
 fn emit_progress(
@@ -76,11 +80,62 @@ fn emit_progress_localized(
     );
 }
 
+const CANCELLABLE_OPS: &[&str] = &[
+    "cleaner_scan",
+    "storage_map",
+    "storage_dup",
+    "security_scan",
+    "system_repair",
+];
+
 pub struct AppState {
     pub provider: Arc<dyn SystemProvider>,
     pub rollback: Arc<RollbackStore>,
+    pub logger: Arc<DiagnosticLogger>,
     pub rules: Vec<CleanerRule>,
     pub last_hash_lookup: Mutex<Option<Instant>>,
+    pub cancel_tokens: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    pub frontend_log_limiter: Mutex<(Instant, u32, String, Instant)>,
+}
+
+impl AppState {
+    pub fn try_begin_exclusive_op(&self, op: &str) -> Option<Arc<AtomicBool>> {
+        let mut map = self.cancel_tokens.lock().unwrap_or_else(|e| e.into_inner());
+        if map.contains_key(op) {
+            return None;
+        }
+        let token = Arc::new(AtomicBool::new(false));
+        map.insert(op.to_string(), token.clone());
+        Some(token)
+    }
+
+    pub fn begin_cancel_token(&self, op: &str) -> Arc<AtomicBool> {
+        let token = Arc::new(AtomicBool::new(false));
+        let mut map = self.cancel_tokens.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(prev) = map.insert(op.to_string(), token.clone()) {
+            prev.store(true, Ordering::Relaxed);
+        }
+        token
+    }
+
+    pub fn cancel_op(&self, op: &str) -> bool {
+        let map = self.cancel_tokens.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(tok) = map.get(op) {
+            tok.store(true, Ordering::Relaxed);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn end_cancel_token(&self, op: &str, token: &Arc<AtomicBool>) {
+        let mut map = self.cancel_tokens.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(cur) = map.get(op) {
+            if Arc::ptr_eq(cur, token) {
+                map.remove(op);
+            }
+        }
+    }
 }
 
 fn format_mb(bytes: u64) -> String {
@@ -126,24 +181,57 @@ pub async fn scan_cleaner(
     state: State<'_, AppState>,
 ) -> Result<CleanerScanResult, String> {
     let provider = state.provider.clone();
+    let logger = state.logger.clone();
     let rules = state.rules.clone();
     let whitelist = state.rollback.load_settings().whitelist_paths;
-    tauri::async_runtime::spawn_blocking(move || {
-        scan_rules_with_progress(provider.as_ref(), &rules, &whitelist, |cur, tot, hu, en| {
-            emit_progress_localized(
-                &app,
-                "cleaner_scan",
-                "Ideiglenes mappák és cache szabályok elemzése",
-                "Scanning temporary folders and cache rules",
-                Some(hu.to_string()),
-                Some(en.to_string()),
-                Some(cur),
-                Some(tot),
-            );
-        })
+    let cancel = state.begin_cancel_token("cleaner_scan");
+    let cancel_worker = cancel.clone();
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        scan_rules_with_progress_cancellable(
+            provider.as_ref(),
+            &rules,
+            &whitelist,
+            &cancel_worker,
+            |cur, tot, hu, en| {
+                emit_progress_localized(
+                    &app,
+                    "cleaner_scan",
+                    "Ideiglenes mappák és cache szabályok elemzése",
+                    "Scanning temporary folders and cache rules",
+                    Some(hu.to_string()),
+                    Some(en.to_string()),
+                    Some(cur),
+                    Some(tot),
+                );
+            },
+        )
     })
     .await
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string());
+    state.end_cancel_token("cleaner_scan", &cancel);
+    match res {
+        Ok(Ok(scan)) => {
+            logger.info(
+                "cleaner",
+                &format!("scan ok files={} bytes={}", scan.total_files, scan.total_bytes),
+            );
+            Ok(scan)
+        }
+        Ok(Err(e)) => {
+            let safe = sanitize_ipc_error(e);
+            if safe.starts_with(CANCELLED_ERR) || safe.starts_with("WS_CANCELLED") {
+                logger.info("cleaner", "scan cancelled");
+            } else {
+                logger.warn("cleaner", &format!("scan failed: {safe}"));
+            }
+            Err(safe)
+        }
+        Err(e) => {
+            let safe = sanitize_ipc_error(e);
+            logger.error("cleaner", &format!("scan task join error: {safe}"));
+            Err(safe)
+        }
+    }
 }
 
 #[tauri::command]
@@ -542,8 +630,11 @@ pub async fn analyze_storage(
 ) -> Result<StorageAnalysisResult, String> {
     let valid_path = validate_local_dir_path(&root_path)?;
     let whitelist = state.rollback.load_settings().whitelist_paths;
-    tauri::async_runtime::spawn_blocking(move || {
-        run_analyze_storage_progress(&valid_path, &whitelist, |cur, tot, name| {
+    let logger = state.logger.clone();
+    let cancel = state.begin_cancel_token("storage_map");
+    let cancel_worker = cancel.clone();
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        run_analyze_storage_cancellable(&valid_path, &whitelist, &cancel_worker, |cur, tot, name| {
             emit_progress(
                 &app,
                 "storage_map",
@@ -556,8 +647,27 @@ pub async fn analyze_storage(
         })
     })
     .await
-    .map_err(|e| sanitize_ipc_error(e.to_string()))?
-    .map_err(sanitize_ipc_error)
+    .map_err(|e| sanitize_ipc_error(e.to_string()));
+    state.end_cancel_token("storage_map", &cancel);
+    match res {
+        Ok(Ok(data)) => {
+            logger.info("storage", &format!("map ok files={} bytes={}", data.file_count, data.total_bytes));
+            Ok(data)
+        }
+        Ok(Err(e)) => {
+            let safe = sanitize_ipc_error(e);
+            if safe.starts_with("WS_CANCELLED") {
+                logger.info("storage", "map cancelled");
+            } else {
+                logger.warn("storage", &format!("map failed: {safe}"));
+            }
+            Err(safe)
+        }
+        Err(e) => {
+            logger.error("storage", &format!("map task error: {e}"));
+            Err(e)
+        }
+    }
 }
 
 #[tauri::command]
@@ -570,14 +680,42 @@ pub async fn find_duplicates(
     let valid_path = validate_local_dir_path(&root_path)?;
     let clamped_min = min_size_bytes.max(1024);
     let whitelist = state.rollback.load_settings().whitelist_paths;
-    tauri::async_runtime::spawn_blocking(move || {
-        run_find_duplicates_progress(&valid_path, clamped_min, &whitelist, |cur, tot, hu, en, detail| {
-            emit_progress(&app, "storage_dup", hu, en, detail, Some(cur), Some(tot));
-        })
+    let logger = state.logger.clone();
+    let cancel = state.begin_cancel_token("storage_dup");
+    let cancel_worker = cancel.clone();
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        run_find_duplicates_cancellable(
+            &valid_path,
+            clamped_min,
+            &whitelist,
+            &cancel_worker,
+            |cur, tot, hu, en, detail| {
+                emit_progress(&app, "storage_dup", hu, en, detail, Some(cur), Some(tot));
+            },
+        )
     })
     .await
-    .map_err(|e| sanitize_ipc_error(e.to_string()))?
-    .map_err(sanitize_ipc_error)
+    .map_err(|e| sanitize_ipc_error(e.to_string()));
+    state.end_cancel_token("storage_dup", &cancel);
+    match res {
+        Ok(Ok(data)) => {
+            logger.info("storage", &format!("duplicates ok groups={} files={}", data.groups.len(), data.total_duplicate_files));
+            Ok(data)
+        }
+        Ok(Err(e)) => {
+            let safe = sanitize_ipc_error(e);
+            if safe.starts_with("WS_CANCELLED") {
+                logger.info("storage", "duplicates cancelled");
+            } else {
+                logger.warn("storage", &format!("duplicates failed: {safe}"));
+            }
+            Err(safe)
+        }
+        Err(e) => {
+            logger.error("storage", &format!("duplicates task error: {e}"));
+            Err(e)
+        }
+    }
 }
 
 #[tauri::command]
@@ -1453,6 +1591,7 @@ pub async fn get_defender_status(state: State<'_, AppState>) -> Result<DefenderS
 
 #[tauri::command]
 pub async fn run_security_scan(
+    app: AppHandle,
     state: State<'_, AppState>,
     mode: SecurityScanMode,
     custom_path: Option<String>,
@@ -1473,15 +1612,43 @@ pub async fn run_security_scan(
     };
     let provider = state.provider.clone();
     let rollback = state.rollback.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    let logger = state.logger.clone();
+    let cancel = state.begin_cancel_token("security_scan");
+    let cancel_worker = cancel.clone();
+    let res = tauri::async_runtime::spawn_blocking(move || {
         let whitelist = rollback.load_settings().whitelist_paths;
         let result = match mode {
-            SecurityScanMode::Quick => ws_security::run_quick_scan(provider.as_ref(), &whitelist)?,
+            SecurityScanMode::Quick => ws_security::run_quick_scan_cancellable(
+                provider.as_ref(),
+                &whitelist,
+                &cancel_worker,
+                |cur, tot| {
+                    emit_progress(
+                        &app,
+                        "security_scan",
+                        "Gyors kártevő- és heurisztikus vizsgálat",
+                        "Running quick malware and heuristic scan",
+                        None,
+                        Some(cur),
+                        Some(tot.max(1)),
+                    );
+                },
+            )?,
             SecurityScanMode::CustomFolder => {
                 let target = validated_custom
                     .as_deref()
                     .ok_or_else(|| "Custom scan folder path is required.".to_string())?;
-                ws_security::scan_directory(target, &whitelist)?
+                ws_security::scan_directory_cancellable(target, &whitelist, &cancel_worker, |cur, tot| {
+                    emit_progress(
+                        &app,
+                        "security_scan",
+                        "Egyéni mappa vizsgálata",
+                        "Scanning selected folder",
+                        None,
+                        Some(cur),
+                        Some(tot.max(1)),
+                    );
+                })?
             }
             SecurityScanMode::DefenderQuick => {
                 ws_security::run_defender_scan(provider.as_ref(), validated_custom.as_deref())?
@@ -1499,8 +1666,27 @@ pub async fn run_security_scan(
         Ok(result)
     })
     .await
-    .map_err(|e| sanitize_ipc_error(e.to_string()))?
-    .map_err(sanitize_ipc_error)
+    .map_err(|e| sanitize_ipc_error(e.to_string()));
+    state.end_cancel_token("security_scan", &cancel);
+    match res {
+        Ok(Ok(data)) => {
+            logger.info("security", &format!("scan ok mode={mode:?} files={} findings={}", data.scanned_files, data.findings.len()));
+            Ok(data)
+        }
+        Ok(Err(e)) => {
+            let safe = sanitize_ipc_error(e);
+            if safe.starts_with("WS_CANCELLED") {
+                logger.info("security", "scan cancelled");
+            } else {
+                logger.warn("security", &format!("scan failed: {safe}"));
+            }
+            Err(safe)
+        }
+        Err(e) => {
+            logger.error("security", &format!("scan task error: {e}"));
+            Err(e)
+        }
+    }
 }
 
 #[tauri::command]
@@ -1848,12 +2034,20 @@ pub async fn run_system_repair(
 ) -> Result<SystemRepairResult, String> {
     let provider = state.provider.clone();
     let rollback = state.rollback.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    let logger = state.logger.clone();
+    let cancel = state
+        .try_begin_exclusive_op("system_repair")
+        .ok_or_else(|| "A system repair operation is already running.".to_string())?;
+    let cancel_worker = cancel.clone();
+    let res = tauri::async_runtime::spawn_blocking(move || {
         let res: SystemRepairResult = if use_elevated_helper(provider.as_ref()) {
-            let val = ws_helper::invoke_elevated(&HelperRequest::RunSystemRepair { action })?;
+            let val = ws_helper::invoke_elevated_cancellable(
+                &HelperRequest::RunSystemRepair { action },
+                &cancel_worker,
+            )?;
             decode_helper_value(val)?
         } else {
-            ws_optimizer::run_system_repair(provider.as_ref(), action)?
+            ws_optimizer::run_system_repair_cancellable(provider.as_ref(), action, &cancel_worker)?
         };
         let (hu, en) = match action {
             SystemRepairAction::SfcScannow => (
@@ -1884,15 +2078,35 @@ pub async fn run_system_repair(
         Ok(res)
     })
     .await
-    .map_err(|e| sanitize_ipc_error(e.to_string()))?
-    .map_err(sanitize_ipc_error)
+    .map_err(|e| sanitize_ipc_error(e.to_string()));
+    state.end_cancel_token("system_repair", &cancel);
+    match res {
+        Ok(Ok(data)) => {
+            logger.info("repair", &format!("action={action:?} success={} duration_ms={}", data.success, data.duration_ms));
+            Ok(data)
+        }
+        Ok(Err(e)) => {
+            let safe = sanitize_ipc_error(e);
+            if safe.starts_with("WS_CANCELLED") {
+                logger.info("repair", &format!("action={action:?} cancelled"));
+            } else {
+                logger.warn("repair", &format!("action={action:?} failed: {safe}"));
+            }
+            Err(safe)
+        }
+        Err(e) => {
+            logger.error("repair", &format!("task error: {e}"));
+            Err(e)
+        }
+    }
 }
 
 #[tauri::command]
 pub async fn check_app_update(state: State<'_, AppState>) -> Result<AppUpdateInfo, String> {
     let current = env!("CARGO_PKG_VERSION").to_string();
     let is_mock = state.provider.is_mock_mode();
-    tauri::async_runtime::spawn_blocking(move || {
+    let logger = state.logger.clone();
+    let res = tauri::async_runtime::spawn_blocking(move || {
         if is_mock {
             return Ok(AppUpdateInfo {
                 current_version: current.clone(),
@@ -1911,7 +2125,12 @@ pub async fn check_app_update(state: State<'_, AppState>) -> Result<AppUpdateInf
     })
     .await
     .map_err(|e| sanitize_ipc_error(e.to_string()))?
-    .map_err(sanitize_ipc_error)
+    .map_err(sanitize_ipc_error);
+    match &res {
+        Ok(info) => logger.info("updater", &format!("checked latest={} available={}", info.latest_version, info.update_available)),
+        Err(e) => logger.warn("updater", &format!("check failed: {e}")),
+    }
+    res
 }
 
 #[tauri::command]
@@ -1925,8 +2144,89 @@ pub async fn download_and_launch_update(
     }
     let current = env!("CARGO_PKG_VERSION").to_string();
     let should_launch = launch.unwrap_or(true);
-    tauri::async_runtime::spawn_blocking(move || {
+    let logger = state.logger.clone();
+    let res = tauri::async_runtime::spawn_blocking(move || {
         crate::updater::download_and_verify_update(&current, &expected_version, should_launch)
+    })
+    .await
+    .map_err(|e| sanitize_ipc_error(e.to_string()))?
+    .map_err(sanitize_ipc_error);
+    match &res {
+        Ok(info) => logger.info("updater", &format!("verified version={} launched={}", info.version, info.launched)),
+        Err(e) => logger.warn("updater", &format!("download failed: {e}")),
+    }
+    res
+}
+
+// --- Phase 6 (v0.5.0): Cooperative Cancellation & Diagnostic Logging ---
+
+#[tauri::command]
+pub async fn cancel_operation(state: State<'_, AppState>, op: String) -> Result<bool, String> {
+    if !CANCELLABLE_OPS.contains(&op.as_str()) {
+        return Err("Unsupported cancellable operation.".to_string());
+    }
+    let cancelled = state.cancel_op(&op);
+    if cancelled {
+        state.logger.info("cancel", &format!("requested op={op}"));
+    }
+    Ok(cancelled)
+}
+
+#[tauri::command]
+pub async fn log_frontend_error(
+    state: State<'_, AppState>,
+    scope: String,
+    message: String,
+) -> Result<(), String> {
+    let clean_scope = if scope.trim().is_empty() {
+        "ui".to_string()
+    } else {
+        scope.trim().chars().take(48).collect()
+    };
+    let clean_msg: String = message.chars().take(1024).collect();
+    let dedupe_key = format!("{clean_scope}:{clean_msg}");
+    {
+        let mut lim = state
+            .frontend_log_limiter
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let now = Instant::now();
+        if now.duration_since(lim.0) >= Duration::from_secs(1) {
+            lim.0 = now;
+            lim.1 = 0;
+        }
+        if lim.1 >= 10 {
+            return Ok(());
+        }
+        if lim.2 == dedupe_key && now.duration_since(lim.3) < Duration::from_secs(2) {
+            return Ok(());
+        }
+        lim.1 += 1;
+        lim.2 = dedupe_key;
+        lim.3 = now;
+    }
+    state.logger.error(&clean_scope, &clean_msg);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn export_diagnostic_log(
+    state: State<'_, AppState>,
+    dest_path: String,
+) -> Result<DiagnosticExportResult, String> {
+    let trimmed = dest_path.trim();
+    if trimmed.is_empty() || trimmed.len() > 4096 || trimmed.contains('\0') {
+        return Err("Invalid diagnostic export path.".to_string());
+    }
+    let dest = PathBuf::from(trimmed);
+    let provider = state.provider.clone();
+    let logger = state.logger.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut overview = provider.get_system_overview();
+        overview.helper_available = ws_helper::is_helper_available();
+        let res = logger.export_report(&overview, &dest)?;
+        logger.info("diagnostics", &format!("exported bytes={}", res.bytes_written));
+        Ok(res)
     })
     .await
     .map_err(|e| sanitize_ipc_error(e.to_string()))?

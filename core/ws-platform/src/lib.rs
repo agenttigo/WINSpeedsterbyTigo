@@ -1,11 +1,12 @@
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use sysinfo::{Disks, System};
 use ws_types::{
     AppxPackageItem, DefenderStatus, DiskInfo, DnsPreset, DriverInstallResult, DriverItem,
     DriverRepairAction, DriverUpdateItem, InstalledProgram, PersistenceAuditResult,
     RestorePointInfo, ServiceStartType, StartupItem, SystemOverview, SystemRepairAction,
-    SystemRepairResult, ThreatFinding, WingetUpgradeItem,
+    SystemRepairResult, ThreatFinding, WingetUpgradeItem, CANCELLED_ERR,
 };
 
 #[cfg(windows)]
@@ -79,6 +80,16 @@ pub trait SystemProvider: Send + Sync {
     }
     fn run_system_repair(&self, _action: SystemRepairAction) -> Result<SystemRepairResult, String> {
         Err("Not supported on this provider".to_string())
+    }
+    fn run_system_repair_cancellable(
+        &self,
+        action: SystemRepairAction,
+        cancel: &AtomicBool,
+    ) -> Result<SystemRepairResult, String> {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(CANCELLED_ERR.to_string());
+        }
+        self.run_system_repair(action)
     }
 
     // Phase 3: Driver Manager
@@ -235,9 +246,59 @@ pub(crate) fn collect_sysinfo_overview(
         disks,
         is_elevated,
         helper_available: false,
+        is_portable: detect_portable_mode(),
         is_mock_mode,
         platform_label: platform_label.to_string(),
         app_version: env!("CARGO_PKG_VERSION").to_string(),
+    }
+}
+
+/// Detects whether the app is running as a standalone portable executable rather than an installed bundle.
+pub fn detect_portable_mode() -> bool {
+    #[cfg(windows)]
+    {
+        let Ok(exe) = std::env::current_exe() else {
+            return false;
+        };
+        let Some(dir) = exe.parent() else {
+            return false;
+        };
+        if dir.join("uninstall.exe").is_file() {
+            return false;
+        }
+        let canon = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+        let lower = canon.to_string_lossy().to_ascii_lowercase();
+        let lower_clean = lower
+            .strip_prefix(r"\\?\")
+            .unwrap_or(&lower)
+            .trim_end_matches(['\\', '/']);
+        if lower_clean.ends_with(r"\target\debug") || lower_clean.ends_with(r"\target\release") {
+            return false;
+        }
+        for var in ["ProgramFiles", "ProgramFiles(x86)"] {
+            if let Ok(base) = std::env::var(var) {
+                let b = base.trim_end_matches(['\\', '/']).to_ascii_lowercase();
+                if !b.is_empty()
+                    && (lower_clean == b || lower_clean.starts_with(&format!("{b}\\")))
+                {
+                    return false;
+                }
+            }
+        }
+        if let Ok(local) = std::env::var("LOCALAPPDATA") {
+            let b = format!(
+                "{}\\programs\\winspeedster",
+                local.trim_end_matches(['\\', '/']).to_ascii_lowercase()
+            );
+            if lower_clean == b || lower_clean.starts_with(&format!("{b}\\")) {
+                return false;
+            }
+        }
+        true
+    }
+    #[cfg(not(windows))]
+    {
+        false
     }
 }
 

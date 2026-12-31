@@ -3,14 +3,18 @@ pub mod engine;
 pub mod safety;
 pub mod storage;
 
-pub use duplicates::{find_duplicates, find_duplicates_with_progress};
+pub use duplicates::{
+    find_duplicates, find_duplicates_with_progress, find_duplicates_with_progress_cancellable,
+};
 pub use engine::{
     clean_rules, clean_rules_with_progress, delete_leftover_paths, delete_leftover_paths_confined,
     delete_specific_files, has_reparse_ancestor_from, load_default_rules, scan_rules,
-    scan_rules_with_progress,
+    scan_rules_with_progress, scan_rules_with_progress_cancellable,
 };
 pub use safety::is_protected_path;
-pub use storage::{analyze_storage, analyze_storage_with_progress};
+pub use storage::{
+    analyze_storage, analyze_storage_with_progress, analyze_storage_with_progress_cancellable,
+};
 
 #[cfg(test)]
 mod tests {
@@ -237,5 +241,41 @@ mod tests {
         }
 
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn cancellable_scans_return_cancelled_error() {
+        use std::sync::atomic::AtomicBool;
+        let dir = make_temp_dir("cancel");
+        fs::write(dir.join("a.tmp"), vec![1u8; 2048]).unwrap();
+        let cancel = AtomicBool::new(true);
+
+        let provider = TestProvider { base: dir.clone() };
+        let rule = CleanerRule {
+            id: "cancel_rule".into(),
+            category: CleanerCategory::WindowsSystem,
+            name_hu: "Teszt".into(),
+            name_en: "Test".into(),
+            description_hu: "".into(),
+            description_en: "".into(),
+            paths: vec!["%TEST%".into()],
+            patterns: vec!["*.tmp".into()],
+            risk: CleanerRisk::Safe,
+            requires_admin: false,
+            default_enabled: true,
+            is_recycle_bin: false,
+        };
+
+        let e1 = scan_rules_with_progress_cancellable(&provider, &[rule], &[], &cancel, |_, _, _, _| {})
+            .unwrap_err();
+        assert!(e1.starts_with("WS_CANCELLED"));
+        let e2 = analyze_storage_with_progress_cancellable(&dir, &[], &cancel, |_, _, _| {})
+            .unwrap_err();
+        assert!(e2.starts_with("WS_CANCELLED"));
+        let e3 = find_duplicates_with_progress_cancellable(&dir, 1, &[], &cancel, |_, _, _, _, _| {})
+            .unwrap_err();
+        assert!(e3.starts_with("WS_CANCELLED"));
+
+        let _ = fs::remove_dir_all(dir);
     }
 }

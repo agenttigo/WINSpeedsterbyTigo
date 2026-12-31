@@ -2,8 +2,10 @@ pub mod client;
 pub mod dispatch;
 pub mod protocol;
 
-pub use client::{helper_binary_path, invoke_elevated, is_helper_available};
-pub use dispatch::dispatch_request;
+pub use client::{
+    helper_binary_path, invoke_elevated, invoke_elevated_cancellable, is_helper_available,
+};
+pub use dispatch::{dispatch_request, dispatch_request_cancellable};
 pub use protocol::{HelperRequest, HelperResponse};
 
 #[cfg(test)]
@@ -161,5 +163,23 @@ mod tests {
         assert_eq!(res["deletedFiles"], 0);
         assert_eq!(res["skippedFiles"], 1);
         assert!(!res["errors"].as_array().unwrap().is_empty());
+
+        // Reject broad / traversal whitelist entries at helper boundary
+        assert!(dispatch_request(
+            &p,
+            HelperRequest::DeleteLeftoverPaths {
+                paths: vec![r"C:\ProgramData\Vendor\App".into()],
+                whitelist: vec![r"C:\Users\Alice\AppData\Local\Temp".into()],
+            }
+        )
+        .is_err());
+        assert!(dispatch_request(
+            &p,
+            HelperRequest::DeleteLeftoverPaths {
+                paths: vec![r"C:\ProgramData\Vendor\App".into()],
+                whitelist: vec![r"C:\Safe\..\Users".into()],
+            }
+        )
+        .is_err());
     }
 }

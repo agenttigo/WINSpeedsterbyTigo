@@ -4,10 +4,10 @@ use rayon::prelude::*;
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Instant, UNIX_EPOCH};
 use walkdir::WalkDir;
-use ws_types::{ExtensionStat, FileEntry, FolderStat, StorageAnalysisResult};
+use ws_types::{ExtensionStat, FileEntry, FolderStat, StorageAnalysisResult, CANCELLED_ERR};
 
 const MAX_FOLDERS: usize = 20;
 const MAX_LARGEST_FILES: usize = 50;
@@ -15,7 +15,11 @@ const MAX_EXTENSIONS: usize = 12;
 const MAX_WALK_DEPTH: usize = 32;
 const MAX_WALK_ENTRIES: usize = 500_000;
 
-fn walk_dir_totals(dir: &Path, whitelist: &[String]) -> (u64, u64, u64, u64, Vec<FileEntry>, HashMap<String, (u64, u64)>) {
+fn walk_dir_totals(
+    dir: &Path,
+    whitelist: &[String],
+    cancel: &AtomicBool,
+) -> Result<(u64, u64, u64, u64, Vec<FileEntry>, HashMap<String, (u64, u64)>), String> {
     let mut total_bytes = 0u64;
     let mut file_count = 0u64;
     let mut dir_count = 0u64;
@@ -30,6 +34,9 @@ fn walk_dir_totals(dir: &Path, whitelist: &[String]) -> (u64, u64, u64, u64, Vec
         .into_iter()
         .take(MAX_WALK_ENTRIES)
     {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(CANCELLED_ERR.to_string());
+        }
         let entry = match entry {
             Ok(e) => e,
             Err(_) => {
@@ -94,7 +101,7 @@ fn walk_dir_totals(dir: &Path, whitelist: &[String]) -> (u64, u64, u64, u64, Vec
         }
     }
 
-    (total_bytes, file_count, dir_count, skipped, top_files, ext_map)
+    Ok((total_bytes, file_count, dir_count, skipped, top_files, ext_map))
 }
 
 pub fn analyze_storage(root: &Path, whitelist: &[String]) -> Result<StorageAnalysisResult, String> {
@@ -109,6 +116,22 @@ pub fn analyze_storage_with_progress<F>(
 where
     F: Fn(u64, u64, &str) + Sync,
 {
+    let cancel = AtomicBool::new(false);
+    analyze_storage_with_progress_cancellable(root, whitelist, &cancel, on_progress)
+}
+
+pub fn analyze_storage_with_progress_cancellable<F>(
+    root: &Path,
+    whitelist: &[String],
+    cancel: &AtomicBool,
+    on_progress: F,
+) -> Result<StorageAnalysisResult, String>
+where
+    F: Fn(u64, u64, &str) + Sync,
+{
+    if cancel.load(Ordering::Relaxed) {
+        return Err(CANCELLED_ERR.to_string());
+    }
     let root_meta = fs::symlink_metadata(root)
         .map_err(|_| format!("Path does not exist: {}", root.display()))?;
     if root_meta.file_type().is_symlink() || !root_meta.is_dir() {
@@ -140,27 +163,33 @@ where
 
     let total_dirs = subdirs.len() as u64;
     let done_dirs = AtomicUsize::new(0);
-    let dir_results: Vec<(FolderStat, u64, u64, Vec<FileEntry>, HashMap<String, (u64, u64)>)> =
-        subdirs
-            .par_iter()
-            .map(|dir| {
-                let (bytes, files, dirs, skip, top, exts) = walk_dir_totals(dir, whitelist);
-                let name = dir
-                    .file_name()
-                    .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or_else(|| dir.to_string_lossy().to_string());
-                let current = (done_dirs.fetch_add(1, Ordering::Relaxed) + 1) as u64;
-                on_progress(current, total_dirs, &name);
-                let stat = FolderStat {
-                    name,
-                    path: dir.to_string_lossy().to_string(),
-                    size_bytes: bytes,
-                    file_count: files,
-                    share_percent: 0.0,
-                };
-                (stat, dirs, skip, top, exts)
-            })
-            .collect();
+    let dir_results_res: Result<
+        Vec<(FolderStat, u64, u64, Vec<FileEntry>, HashMap<String, (u64, u64)>)>,
+        String,
+    > = subdirs
+        .par_iter()
+        .map(|dir| {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(CANCELLED_ERR.to_string());
+            }
+            let (bytes, files, dirs, skip, top, exts) = walk_dir_totals(dir, whitelist, cancel)?;
+            let name = dir
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| dir.to_string_lossy().to_string());
+            let current = (done_dirs.fetch_add(1, Ordering::Relaxed) + 1) as u64;
+            on_progress(current, total_dirs, &name);
+            let stat = FolderStat {
+                name,
+                path: dir.to_string_lossy().to_string(),
+                size_bytes: bytes,
+                file_count: files,
+                share_percent: 0.0,
+            };
+            Ok((stat, dirs, skip, top, exts))
+        })
+        .collect();
+    let dir_results = dir_results_res?;
 
     let mut total_bytes = 0u64;
     let mut file_count = 0u64;
@@ -189,11 +218,18 @@ where
     let mut root_files_bytes = 0u64;
     let mut root_files_count = 0u64;
     for path in root_files {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(CANCELLED_ERR.to_string());
+        }
         if is_protected_path(&path, whitelist) {
             skipped_entries += 1;
             continue;
         }
-        if let Ok(meta) = fs::metadata(&path) {
+        if let Ok(meta) = fs::symlink_metadata(&path) {
+            if meta.file_type().is_symlink() || !meta.is_file() {
+                skipped_entries += 1;
+                continue;
+            }
             let size = meta.len();
             root_files_bytes += size;
             root_files_count += 1;

@@ -1,8 +1,10 @@
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use uuid::Uuid;
-use ws_helper::{dispatch_request, HelperRequest, HelperResponse};
+use ws_helper::{dispatch_request_cancellable, HelperRequest, HelperResponse};
 
 const MAX_REQUEST_BYTES: u64 = 1024 * 1024;
 
@@ -108,13 +110,38 @@ fn main() {
         std::process::exit(1);
     }
 
+    let cancel = Arc::new(AtomicBool::new(false));
+    let done = Arc::new(AtomicBool::new(false));
+    let cancel_flag = req_p.parent().map(|p| p.join("cancel.flag"));
+    let watcher = cancel_flag.map(|flag_path| {
+        let c = cancel.clone();
+        let d = done.clone();
+        std::thread::spawn(move || {
+            while !d.load(Ordering::Relaxed) {
+                let is_real_flag = fs::symlink_metadata(&flag_path)
+                    .map(|m| m.is_file() && !m.file_type().is_symlink())
+                    .unwrap_or(false);
+                if is_real_flag {
+                    c.store(true, Ordering::Relaxed);
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
+        })
+    });
+
     let response = match read_request(&req_p) {
-        Ok(req) => match dispatch_request(provider.as_ref(), req) {
+        Ok(req) => match dispatch_request_cancellable(provider.as_ref(), req, &cancel) {
             Ok(data) => HelperResponse::success(data),
             Err(err) => HelperResponse::err(err),
         },
         Err(err) => HelperResponse::err(err),
     };
+
+    done.store(true, Ordering::Relaxed);
+    if let Some(h) = watcher {
+        let _ = h.join();
+    }
 
     let exit_code = if response.ok { 0 } else { 1 };
     if write_response(&resp_p, &response).is_err() {

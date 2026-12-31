@@ -25,6 +25,8 @@ interface SidebarProps {
   isMockMode: boolean;
   appVersion: string;
   overviewLoaded: boolean;
+  hasUpdate?: boolean;
+  latestVersion?: string;
   dict: Dict;
 }
 
@@ -38,6 +40,8 @@ export function Sidebar({
   isMockMode,
   appVersion,
   overviewLoaded,
+  hasUpdate = false,
+  latestVersion,
   dict,
 }: SidebarProps) {
   const maintainItems: { id: NavTab; label: string; icon: typeof SquaresFour }[] = [
@@ -66,14 +70,18 @@ export function Sidebar({
       <ul className="space-y-1">
         {items.map(({ id, label, icon: Icon }) => {
           const active = activeTab === id;
+          const showUpdateBadge = id === "settings" && hasUpdate;
+          const accessibleLabel = showUpdateBadge
+            ? `${label} (${dict.updBadgeLabel}${latestVersion ? ` v${latestVersion}` : ""})`
+            : label;
           return (
             <li key={id}>
               <button
                 type="button"
                 onClick={() => onSelect(id)}
                 aria-current={active ? "page" : undefined}
-                aria-label={label}
-                title={label}
+                aria-label={accessibleLabel}
+                title={accessibleLabel}
                 className={`relative flex w-full items-center justify-center gap-2.5 rounded-[12px] px-2.5 py-2 text-[13.5px] font-medium transition-all duration-150 lg:justify-start lg:px-3 ${
                   active
                     ? "border border-[var(--ws-active-border)] bg-[var(--ws-active-bg)] text-[var(--ws-active-ink)] shadow-sm"
@@ -92,7 +100,21 @@ export function Sidebar({
                   aria-hidden="true"
                   className={active ? "lg:ml-1 text-[var(--ws-red)]" : "opacity-85"}
                 />
-                <span className="hidden truncate lg:inline">{label}</span>
+                <span className="hidden flex-1 truncate text-left lg:inline">{label}</span>
+                {showUpdateBadge && (
+                  <>
+                    <span
+                      aria-hidden="true"
+                      className="hidden shrink-0 rounded-full bg-[var(--ws-red-soft)] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[var(--ws-red-text)] lg:inline-flex"
+                    >
+                      {latestVersion ? `v${latestVersion}` : "!"}
+                    </span>
+                    <span
+                      aria-hidden="true"
+                      className="absolute right-2 top-2 h-2 w-2 rounded-full bg-[var(--ws-red)] ring-2 ring-[var(--ws-chrome-bg)] dark:bg-[var(--ws-red-text)] lg:hidden"
+                    />
+                  </>
+                )}
               </button>
             </li>
           );

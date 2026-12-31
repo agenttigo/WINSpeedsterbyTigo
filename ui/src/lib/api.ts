@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { open } from "@tauri-apps/plugin-dialog";
+import { open, save } from "@tauri-apps/plugin-dialog";
 import type {
   AppSettings,
   AppUpdateInfo,
@@ -8,6 +8,7 @@ import type {
   CleanerRule,
   CleanerScanResult,
   DefenderStatus,
+  DiagnosticExportResult,
   DnsPreset,
   DownloadedUpdateInfo,
   DriverBackupInfo,
@@ -70,9 +71,10 @@ const mockOverview: SystemOverview = {
   ],
   isElevated: true,
   helperAvailable: true,
+  isPortable: false,
   isMockMode: true,
   platformLabel: "Browser UI Preview",
-  appVersion: "0.4.0",
+  appVersion: "0.5.0",
 };
 
 const mockCleanerScan: CleanerScanResult = {
@@ -126,7 +128,12 @@ let browserSettings: AppSettings = {
   autoRestorePoint: false,
   whitelistPaths: [],
   hasVirustotalApiKey: false,
+  autoCheckUpdates: true,
 };
+
+export function isCancelledError(err: unknown): boolean {
+  return String(err).includes("WS_CANCELLED");
+}
 
 export const api = {
   isTauri,
@@ -687,8 +694,8 @@ export const api = {
   async checkAppUpdate(): Promise<AppUpdateInfo> {
     if (!isTauri) {
       return {
-        currentVersion: "0.4.0",
-        latestVersion: "0.4.0",
+        currentVersion: "0.5.0",
+        latestVersion: "0.5.0",
         updateAvailable: false,
         releaseUrl: "https://github.com/agenttigo/WINSpeedsterbyTigo/releases",
         installerName: null,
@@ -710,5 +717,41 @@ export const api = {
       expectedVersion,
       launch,
     });
+  },
+
+  async cancelOperation(
+    op: "cleaner_scan" | "storage_map" | "storage_dup" | "security_scan" | "system_repair"
+  ): Promise<boolean> {
+    if (!isTauri) return false;
+    return invoke<boolean>("cancel_operation", { op });
+  },
+
+  async logFrontendError(scope: string, message: string): Promise<void> {
+    if (!isTauri) return;
+    try {
+      await invoke<void>("log_frontend_error", { scope, message });
+    } catch {
+      // Never cascade error reporting failures
+    }
+  },
+
+  async saveDiagnosticLog(
+    title: string,
+    defaultName = "winspeedster-diagnostics.log"
+  ): Promise<DiagnosticExportResult | null> {
+    if (!isTauri) {
+      return {
+        path: defaultName,
+        bytesWritten: 0,
+        lineCount: 0,
+      };
+    }
+    const destPath = await save({
+      title,
+      defaultPath: defaultName,
+      filters: [{ name: "Log files", extensions: ["log", "txt"] }],
+    });
+    if (!destPath) return null;
+    return invoke<DiagnosticExportResult>("export_diagnostic_log", { destPath });
   },
 };

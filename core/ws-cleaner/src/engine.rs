@@ -5,13 +5,13 @@ use rayon::prelude::*;
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Instant, UNIX_EPOCH};
 use walkdir::WalkDir;
 use ws_platform::SystemProvider;
 use ws_types::{
     CleanExecutionResult, CleanRuleOutcome, CleanerRule, CleanerScanItem, CleanerScanResult,
-    FileEntry, ScanItemStatus,
+    FileEntry, ScanItemStatus, CANCELLED_ERR,
 };
 
 const MAX_SAMPLE_FILES: usize = 25;
@@ -88,11 +88,15 @@ fn scan_single_rule(
     provider: &dyn SystemProvider,
     rule: &CleanerRule,
     whitelist: &[String],
-) -> CleanerScanItem {
+    cancel: &AtomicBool,
+) -> Result<CleanerScanItem, String> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err(CANCELLED_ERR.to_string());
+    }
     let elevated = provider.is_elevated();
 
     if rule.is_recycle_bin {
-        return match provider.query_recycle_bin() {
+        return Ok(match provider.query_recycle_bin() {
             Ok((bytes, count)) => CleanerScanItem {
                 rule_id: rule.id.clone(),
                 category: rule.category,
@@ -129,11 +133,11 @@ fn scan_single_rule(
                 status: ScanItemStatus::Error,
                 message: Some(err),
             },
-        };
+        });
     }
 
     if rule.requires_admin && !elevated {
-        return CleanerScanItem {
+        return Ok(CleanerScanItem {
             rule_id: rule.id.clone(),
             category: rule.category,
             name_hu: rule.name_hu.clone(),
@@ -150,14 +154,14 @@ fn scan_single_rule(
             resolved_paths: Vec::new(),
             status: ScanItemStatus::SkippedAdmin,
             message: Some("Administrator privileges required".to_string()),
-        };
+        });
     }
 
     let paths = resolve_rule_paths(provider, rule);
     let existing_paths: Vec<PathBuf> = paths.into_iter().filter(|p| is_real_dir(p)).collect();
 
     if existing_paths.is_empty() {
-        return CleanerScanItem {
+        return Ok(CleanerScanItem {
             rule_id: rule.id.clone(),
             category: rule.category,
             name_hu: rule.name_hu.clone(),
@@ -174,7 +178,7 @@ fn scan_single_rule(
             resolved_paths: Vec::new(),
             status: ScanItemStatus::NotFound,
             message: None,
-        };
+        });
     }
 
     let compiled = compile_patterns(&rule.patterns);
@@ -184,6 +188,9 @@ fn scan_single_rule(
     let mut resolved_str = Vec::new();
 
     for root in existing_paths {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(CANCELLED_ERR.to_string());
+        }
         resolved_str.push(root.to_string_lossy().to_string());
         for entry in WalkDir::new(&root)
             .follow_links(false)
@@ -193,6 +200,9 @@ fn scan_single_rule(
             .take(MAX_WALK_ENTRIES)
             .filter_map(Result::ok)
         {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(CANCELLED_ERR.to_string());
+            }
             if !entry.file_type().is_file() {
                 continue;
             }
@@ -233,7 +243,7 @@ fn scan_single_rule(
 
     samples.sort_by(|a, b| b.size_bytes.cmp(&a.size_bytes));
 
-    CleanerScanItem {
+    Ok(CleanerScanItem {
         rule_id: rule.id.clone(),
         category: rule.category,
         name_hu: rule.name_hu.clone(),
@@ -250,7 +260,7 @@ fn scan_single_rule(
         resolved_paths: resolved_str,
         status: ScanItemStatus::Ready,
         message: None,
-    }
+    })
 }
 
 pub fn scan_rules(
@@ -270,29 +280,48 @@ pub fn scan_rules_with_progress<F>(
 where
     F: Fn(u64, u64, &str, &str) + Sync,
 {
+    let cancel = AtomicBool::new(false);
+    scan_rules_with_progress_cancellable(provider, rules, whitelist, &cancel, on_progress)
+        .expect("non-cancellable scan_rules_with_progress cannot be cancelled")
+}
+
+pub fn scan_rules_with_progress_cancellable<F>(
+    provider: &dyn SystemProvider,
+    rules: &[CleanerRule],
+    whitelist: &[String],
+    cancel: &AtomicBool,
+    on_progress: F,
+) -> Result<CleanerScanResult, String>
+where
+    F: Fn(u64, u64, &str, &str) + Sync,
+{
+    if cancel.load(Ordering::Relaxed) {
+        return Err(CANCELLED_ERR.to_string());
+    }
     let start = Instant::now();
     let total = rules.len() as u64;
     let done = AtomicUsize::new(0);
-    let items: Vec<CleanerScanItem> = rules
+    let results: Result<Vec<CleanerScanItem>, String> = rules
         .par_iter()
         .map(|rule| {
-            let item = scan_single_rule(provider, rule, whitelist);
+            let item = scan_single_rule(provider, rule, whitelist, cancel)?;
             let current = (done.fetch_add(1, Ordering::Relaxed) + 1) as u64;
             on_progress(current, total, &rule.name_hu, &rule.name_en);
-            item
+            Ok(item)
         })
         .collect();
+    let items = results?;
 
     let total_bytes = items.iter().map(|i| i.total_bytes).sum();
     let total_files = items.iter().map(|i| i.file_count).sum();
 
-    CleanerScanResult {
+    Ok(CleanerScanResult {
         items,
         total_bytes,
         total_files,
         duration_ms: start.elapsed().as_millis() as u64,
         scanned_at: Utc::now().to_rfc3339(),
-    }
+    })
 }
 
 pub fn clean_rules(

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowUp,
   ArrowsClockwise,
@@ -14,7 +14,7 @@ import { InlineBanner } from "../components/ui/InlineBanner";
 import { EmptyState, PageHeader, SkeletonList } from "../components/ui/Primitives";
 import { SegmentedControl } from "../components/ui/SegmentedControl";
 import { useToast } from "../components/ui/ToastProvider";
-import { api } from "../lib/api";
+import { api, isCancelledError } from "../lib/api";
 import { formatBytes, shortPath } from "../lib/format";
 import { useProgressEvent } from "../lib/useProgressEvent";
 import type { Dict } from "../lib/i18n";
@@ -53,13 +53,16 @@ export function StorageView({ onFilesDeleted, lang, dict }: StorageViewProps) {
   const [analysis, setAnalysis] = useState<StorageAnalysisResult | null>(null);
   const [duplicates, setDuplicates] = useState<DuplicateScanResult | null>(null);
   const [selectedFiles, setSelectedFiles] = useState<Set<string>>(new Set());
-  const [busy, setBusy] = useState(false);
+  const [activeOp, setActiveOp] = useState<"storage_map" | "storage_dup" | null>(null);
+  const [cancelling, setCancelling] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const runBtnRef = useRef<HTMLButtonElement>(null);
   const { pushToast } = useToast();
-  const mapProgress = useProgressEvent("storage_map", busy && subTab === "map");
-  const dupProgress = useProgressEvent("storage_dup", busy && subTab === "duplicates");
+  const busy = activeOp !== null;
+  const mapProgress = useProgressEvent("storage_map", activeOp === "storage_map");
+  const dupProgress = useProgressEvent("storage_dup", activeOp === "storage_dup");
 
   useEffect(() => {
     api
@@ -85,32 +88,60 @@ export function StorageView({ onFilesDeleted, lang, dict }: StorageViewProps) {
     const target = (overridePath ?? rootPath).trim();
     if (!target) return;
     if (overridePath) setRootPath(target);
-    setBusy(true);
+    setActiveOp("storage_map");
+    setCancelling(false);
     setError(null);
     setSelectedFiles(new Set());
+    let wasCancelled = false;
     try {
       const res = await api.analyzeStorage(target);
       setAnalysis(res);
     } catch (e) {
-      setError(String(e));
+      if (isCancelledError(e)) {
+        wasCancelled = true;
+        pushToast({ title: dict.opCancelledToast, tone: "info", durationMs: 2600 });
+      } else {
+        setError(String(e));
+      }
     } finally {
-      setBusy(false);
+      setActiveOp(null);
+      setCancelling(false);
+      if (wasCancelled) {
+        window.setTimeout(() => runBtnRef.current?.focus(), 0);
+      }
     }
   };
 
   const runDuplicates = async () => {
     if (!rootPath.trim()) return;
-    setBusy(true);
+    setActiveOp("storage_dup");
+    setCancelling(false);
     setError(null);
     setSelectedFiles(new Set());
+    let wasCancelled = false;
     try {
       const res = await api.findDuplicates(rootPath.trim(), minSizeKb * 1024);
       setDuplicates(res);
     } catch (e) {
-      setError(String(e));
+      if (isCancelledError(e)) {
+        wasCancelled = true;
+        pushToast({ title: dict.opCancelledToast, tone: "info", durationMs: 2600 });
+      } else {
+        setError(String(e));
+      }
     } finally {
-      setBusy(false);
+      setActiveOp(null);
+      setCancelling(false);
+      if (wasCancelled) {
+        window.setTimeout(() => runBtnRef.current?.focus(), 0);
+      }
     }
+  };
+
+  const handleCancelStorage = () => {
+    if (!activeOp) return;
+    setCancelling(true);
+    void api.cancelOperation(activeOp).catch(() => {});
   };
 
   const toggleFile = (path: string) => {
@@ -187,6 +218,7 @@ export function StorageView({ onFilesDeleted, lang, dict }: StorageViewProps) {
             mode="tablist"
             idPrefix="stg"
             floating
+            disabled={busy}
             ariaLabel={dict.storageTitle}
             value={subTab}
             onChange={(next) => {
@@ -252,6 +284,7 @@ export function StorageView({ onFilesDeleted, lang, dict }: StorageViewProps) {
             </select>
           )}
           <button
+            ref={runBtnRef}
             type="button"
             onClick={() => (subTab === "map" ? runAnalysis() : runDuplicates())}
             disabled={busy || !rootPath.trim()}
@@ -318,6 +351,9 @@ export function StorageView({ onFilesDeleted, lang, dict }: StorageViewProps) {
               total: mapProgress?.total ?? undefined,
               longWaitHint: dict.progressStorageMapHint,
               tone: "crimson",
+              onCancel: handleCancelStorage,
+              cancelLabel: cancelling ? dict.cancellingOpLabel : dict.cancelOpBtn,
+              cancelling,
             }}
           />
         ) : !analysis ? (
@@ -552,6 +588,9 @@ export function StorageView({ onFilesDeleted, lang, dict }: StorageViewProps) {
               total: dupProgress?.total ?? undefined,
               longWaitHint: dict.progressStorageDupHint,
               tone: "crimson",
+              onCancel: handleCancelStorage,
+              cancelLabel: cancelling ? dict.cancellingOpLabel : dict.cancelOpBtn,
+              cancelling,
             }}
           />
         ) : !duplicates ? (

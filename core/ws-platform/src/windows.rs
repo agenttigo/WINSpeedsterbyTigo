@@ -4,6 +4,7 @@ use std::env;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use sysinfo::{Disks, System};
 use walkdir::WalkDir;
@@ -24,7 +25,7 @@ use ws_types::{
     InstalledProgram, PersistenceAuditItem, PersistenceAuditResult, ProgramScope, RestorePointInfo,
     ServiceStartType, StartupImpact, StartupItem, StartupSource, SystemOverview,
     SystemRepairAction, SystemRepairResult, ThreatFinding, ThreatSeverity, ThreatSource,
-    WingetUpgradeItem,
+    WingetUpgradeItem, CANCELLED_ERR,
 };
 
 const CREATE_NO_WINDOW: u32 = 0x08000000;
@@ -283,6 +284,141 @@ impl WindowsProvider {
 
     fn ps_command(script: &str) -> Result<String, String> {
         Self::ps_command_with_env(script, &[])
+    }
+
+    /// Reads up to `MAX_PIPE_BYTES` while draining remaining bytes so the child never blocks on a full pipe.
+    fn read_bounded_pipe(mut reader: impl std::io::Read) -> Vec<u8> {
+        const MAX_PIPE_BYTES: usize = 1024 * 1024;
+        let mut out = Vec::new();
+        let mut chunk = [0u8; 8192];
+        while let Ok(n) = reader.read(&mut chunk) {
+            if n == 0 {
+                break;
+            }
+            let room = MAX_PIPE_BYTES.saturating_sub(out.len());
+            if room > 0 {
+                out.extend_from_slice(&chunk[..n.min(room)]);
+            }
+        }
+        out
+    }
+
+    /// Runs a CLI command with bounded piped stdout/stderr, a hard timeout, and Job Object process-tree kill on cancel.
+    fn run_cmd_cancellable(
+        exe: &Path,
+        args: &[&str],
+        cancel: &AtomicBool,
+        max_duration: std::time::Duration,
+    ) -> Result<(bool, Vec<u8>, Vec<u8>), String> {
+        use std::os::windows::io::AsRawHandle;
+        use windows::Win32::System::JobObjects::{
+            AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+            SetInformationJobObject, TerminateJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        };
+
+        if cancel.load(Ordering::Relaxed) {
+            return Err(CANCELLED_ERR.to_string());
+        }
+
+        let job = unsafe { CreateJobObjectW(None, None) }.ok();
+        if let Some(j) = job {
+            let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            unsafe {
+                let _ = SetInformationJobObject(
+                    j,
+                    JobObjectExtendedLimitInformation,
+                    &info as *const _ as *const _,
+                    std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+                );
+            }
+        }
+
+        let mut child = Command::new(exe)
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|e| {
+                if let Some(j) = job {
+                    unsafe {
+                        let _ = CloseHandle(j);
+                    }
+                }
+                format!("Failed to launch {}: {e}", exe.display())
+            })?;
+
+        if let Some(j) = job {
+            let proc_handle = HANDLE(child.as_raw_handle());
+            unsafe {
+                let _ = AssignProcessToJobObject(j, proc_handle);
+            }
+        }
+
+        let stdout_handle = child
+            .stdout
+            .take()
+            .map(|r| std::thread::spawn(move || Self::read_bounded_pipe(r)));
+        let stderr_handle = child
+            .stderr
+            .take()
+            .map(|r| std::thread::spawn(move || Self::read_bounded_pipe(r)));
+
+        let started = std::time::Instant::now();
+        let mut aborted_err: Option<String> = None;
+
+        let status_opt = loop {
+            if cancel.load(Ordering::Relaxed) {
+                aborted_err = Some(CANCELLED_ERR.to_string());
+                break None;
+            }
+            if started.elapsed() >= max_duration {
+                aborted_err = Some(format!("{} timed out.", exe.display()));
+                break None;
+            }
+            match child.try_wait() {
+                Ok(Some(st)) => break Some(st),
+                Ok(None) => std::thread::sleep(std::time::Duration::from_millis(200)),
+                Err(e) => {
+                    aborted_err = Some(format!("Failed waiting for {}: {e}", exe.display()));
+                    break None;
+                }
+            }
+        };
+
+        if status_opt.is_none() {
+            if let Some(j) = job {
+                unsafe {
+                    let _ = TerminateJobObject(j, 1);
+                    let _ = CloseHandle(j);
+                }
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+            if let Some(h) = stdout_handle {
+                let _ = h.join();
+            }
+            if let Some(h) = stderr_handle {
+                let _ = h.join();
+            }
+            return Err(aborted_err.unwrap_or_else(|| CANCELLED_ERR.to_string()));
+        }
+
+        if let Some(j) = job {
+            unsafe {
+                let _ = CloseHandle(j);
+            }
+        }
+        let stdout = stdout_handle
+            .and_then(|h| h.join().ok())
+            .unwrap_or_default();
+        let stderr = stderr_handle
+            .and_then(|h| h.join().ok())
+            .unwrap_or_default();
+        Ok((status_opt.unwrap().success(), stdout, stderr))
     }
 }
 
@@ -1716,42 +1852,56 @@ Write-Output $cmd
     }
 
     fn run_system_repair(&self, action: SystemRepairAction) -> Result<SystemRepairResult, String> {
+        let cancel = AtomicBool::new(false);
+        self.run_system_repair_cancellable(action, &cancel)
+    }
+
+    fn run_system_repair_cancellable(
+        &self,
+        action: SystemRepairAction,
+        cancel: &AtomicBool,
+    ) -> Result<SystemRepairResult, String> {
         if !self.is_elevated() {
             return Err("Administrator privileges (UAC) are required for Windows system repair tools.".to_string());
+        }
+        if cancel.load(Ordering::Relaxed) {
+            return Err(CANCELLED_ERR.to_string());
         }
         let start = std::time::Instant::now();
         let (success, reboot_required, raw_output) = match action {
             SystemRepairAction::SfcScannow => {
                 let sfc = Self::system32_exe("sfc.exe")?;
-                let out = Command::new(sfc)
-                    .arg("/scannow")
-                    .creation_flags(CREATE_NO_WINDOW)
-                    .output()
-                    .map_err(|e| format!("Failed to launch sfc.exe: {e}"))?;
-                let stdout = crate::decode_windows_console_output(&out.stdout);
-                let stderr = crate::decode_windows_console_output(&out.stderr);
+                let (ok, out_b, err_b) = Self::run_cmd_cancellable(
+                    &sfc,
+                    &["/scannow"],
+                    cancel,
+                    std::time::Duration::from_secs(1140),
+                )?;
+                let stdout = crate::decode_windows_console_output(&out_b);
+                let stderr = crate::decode_windows_console_output(&err_b);
                 let combined = [stdout, stderr]
                     .into_iter()
                     .filter(|s| !s.is_empty())
                     .collect::<Vec<_>>()
                     .join("\n");
-                (out.status.success(), false, combined)
+                (ok, false, combined)
             }
             SystemRepairAction::DismRestoreHealth => {
                 let dism = Self::system32_exe("DISM.exe")?;
-                let out = Command::new(dism)
-                    .args(["/Online", "/Cleanup-Image", "/RestoreHealth"])
-                    .creation_flags(CREATE_NO_WINDOW)
-                    .output()
-                    .map_err(|e| format!("Failed to launch DISM.exe: {e}"))?;
-                let stdout = crate::decode_windows_console_output(&out.stdout);
-                let stderr = crate::decode_windows_console_output(&out.stderr);
+                let (ok, out_b, err_b) = Self::run_cmd_cancellable(
+                    &dism,
+                    &["/Online", "/Cleanup-Image", "/RestoreHealth"],
+                    cancel,
+                    std::time::Duration::from_secs(1140),
+                )?;
+                let stdout = crate::decode_windows_console_output(&out_b);
+                let stderr = crate::decode_windows_console_output(&err_b);
                 let combined = [stdout, stderr]
                     .into_iter()
                     .filter(|s| !s.is_empty())
                     .collect::<Vec<_>>()
                     .join("\n");
-                (out.status.success(), false, combined)
+                (ok, false, combined)
             }
             SystemRepairAction::NetworkReset => {
                 let netsh = Self::system32_exe("netsh.exe")?;
@@ -1763,17 +1913,18 @@ Write-Output $cmd
                     ("netsh int ip reset", &netsh, vec!["int", "ip", "reset"]),
                     ("ipconfig /flushdns", &ipconfig, vec!["/flushdns"]),
                 ] {
-                    match Command::new(exe)
-                        .args(&args)
-                        .creation_flags(CREATE_NO_WINDOW)
-                        .output()
-                    {
-                        Ok(o) => {
-                            if !o.status.success() {
+                    match Self::run_cmd_cancellable(
+                        exe,
+                        &args,
+                        cancel,
+                        std::time::Duration::from_secs(120),
+                    ) {
+                        Ok((ok, out_b, err_b)) => {
+                            if !ok {
                                 all_ok = false;
                             }
-                            let txt = crate::decode_windows_console_output(&o.stdout);
-                            let err_txt = crate::decode_windows_console_output(&o.stderr);
+                            let txt = crate::decode_windows_console_output(&out_b);
+                            let err_txt = crate::decode_windows_console_output(&err_b);
                             let body = if err_txt.is_empty() {
                                 txt
                             } else if txt.is_empty() {
@@ -1783,6 +1934,7 @@ Write-Output $cmd
                             };
                             logs.push(format!("=== {label} ===\n{body}"));
                         }
+                        Err(e) if e.starts_with("WS_CANCELLED") => return Err(e),
                         Err(e) => {
                             all_ok = false;
                             logs.push(format!("=== {label} ===\nError: {e}"));
@@ -1817,7 +1969,29 @@ foreach ($v in $vols) {
 if ($failed) { Write-Output "WS_TRIM_FAILED" }
 $lines -join "`n"
 "#;
-                let raw = Self::ps_command(script)?;
+                let ps_exe = Self::powershell_exe()?;
+                let (ps_ok, out_b, err_b) = Self::run_cmd_cancellable(
+                    &ps_exe,
+                    &[
+                        "-NoProfile",
+                        "-NonInteractive",
+                        "-ExecutionPolicy",
+                        "Bypass",
+                        "-Command",
+                        script,
+                    ],
+                    cancel,
+                    std::time::Duration::from_secs(300),
+                )?;
+                if !ps_ok {
+                    let stderr = crate::decode_windows_console_output(&err_b);
+                    return Err(if stderr.is_empty() {
+                        "PowerShell command failed".to_string()
+                    } else {
+                        stderr
+                    });
+                }
+                let raw = String::from_utf8_lossy(&out_b).trim().to_string();
                 let ok = !raw.contains("WS_TRIM_FAILED");
                 let cleaned = crate::decode_windows_console_output(
                     raw.replace("WS_TRIM_FAILED", "").as_bytes(),

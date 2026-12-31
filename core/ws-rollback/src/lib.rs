@@ -1,4 +1,7 @@
+pub mod diagnostics;
 mod secrets;
+
+pub use diagnostics::{redact_log_message, validate_export_path, DiagnosticLogger};
 
 use chrono::Utc;
 use directories::ProjectDirs;
@@ -307,6 +310,7 @@ mod tests {
             auto_restore_point: true,
             whitelist_paths: vec!["C:\\Keep".to_string()],
             has_virustotal_api_key: true,
+            auto_check_updates: false,
         };
         store.save_settings(&updated).unwrap();
         let reloaded = store.load_settings();
