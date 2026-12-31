@@ -3,14 +3,16 @@
 
 !macro _WS_STOP_INSTALLED_APP
   ; Close only winspeedster.exe running from $INSTDIR (never unrelated portable copies).
-  nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "$target = [System.IO.Path]::GetFullPath(\"$INSTDIR\winspeedster.exe\"); $procs = Get-Process winspeedster -ErrorAction SilentlyContinue | Where-Object { try { $_.Path -and ([System.IO.Path]::GetFullPath($_.Path) -ieq $target) } catch { $false } }; foreach ($p in $procs) { try { $null = $p.CloseMainWindow(); if (-not $p.WaitForExit(2000)) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue } } catch {} }"'
+  ; Pass $INSTDIR via environment variable to avoid PowerShell string interpolation.
+  System::Call 'kernel32::SetEnvironmentVariableW(w "WS_NSIS_INSTDIR", w "$INSTDIR")'
+  nsExec::ExecToStack `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "$$target = [System.IO.Path]::GetFullPath((Join-Path $$env:WS_NSIS_INSTDIR 'winspeedster.exe')); $$procs = Get-Process winspeedster -ErrorAction SilentlyContinue | Where-Object { try { $$_.Path -and ([System.IO.Path]::GetFullPath($$_.Path) -ieq $$target) } catch { $$false } }; foreach ($$p in $$procs) { try { $$null = $$p.CloseMainWindow(); if (-not $$p.WaitForExit(2000)) { Stop-Process -Id $$p.Id -Force -ErrorAction SilentlyContinue } } catch {} }"`
   Pop $R2
   Pop $R3
 !macroend
 
-!macro _WS_WAIT_HELPER
-  _ws_wait_helper_loop:
-  nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "if (Get-Process ws-helper -ErrorAction SilentlyContinue) { exit 42 } else { exit 0 }"'
+!macro _WS_WAIT_HELPER LABEL_ID
+  _ws_wait_helper_${LABEL_ID}:
+  nsExec::ExecToStack `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "if (Get-Process ws-helper -ErrorAction SilentlyContinue) { exit 42 } else { exit 0 }"`
   Pop $R1
   Pop $R3
   ${If} $R1 == 42
@@ -18,10 +20,10 @@
       Abort
     ${EndIf}
     ${If} $LANGUAGE == 1038
-      MessageBox MB_RETRYCANCEL|MB_ICONWARNING "A WINSpeedster rendszergazdai segédfolyamata (ws-helper.exe) jelenleg még fut.$\r$\n$\r$\nVárd meg, amíg befejeződik a javítás, mentés vagy karantén művelet, majd kattints az Újra gombra." IDRETRY _ws_wait_helper_loop
+      MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "A WINSpeedster rendszergazdai segédfolyamata (ws-helper.exe) jelenleg még fut.$\r$\n$\r$\nVárd meg, amíg befejeződik a javítás, mentés vagy karantén művelet, majd kattints az Újra gombra." IDRETRY _ws_wait_helper_${LABEL_ID}
       Abort
     ${Else}
-      MessageBox MB_RETRYCANCEL|MB_ICONWARNING "The WINSpeedster elevated helper (ws-helper.exe) is still running.$\r$\n$\r$\nWait for the active repair, backup, or quarantine operation to finish, then click Retry." IDRETRY _ws_wait_helper_loop
+      MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "The WINSpeedster elevated helper (ws-helper.exe) is still running.$\r$\n$\r$\nWait for the active repair, backup, or quarantine operation to finish, then click Retry." IDRETRY _ws_wait_helper_${LABEL_ID}
       Abort
     ${EndIf}
   ${EndIf}
@@ -40,7 +42,7 @@
     DetailPrint "WINSpeedster v${VERSION}: clean installation."
   ${Else}
     !insertmacro _WS_STOP_INSTALLED_APP
-    !insertmacro _WS_WAIT_HELPER
+    !insertmacro _WS_WAIT_HELPER preinstall
 
     ${If} $R0 != "${VERSION}"
       DetailPrint "WINSpeedster upgrade detected: v$R0 -> v${VERSION}"
@@ -76,7 +78,7 @@
 
 !macro NSIS_HOOK_PREUNINSTALL
   !insertmacro _WS_STOP_INSTALLED_APP
-  !insertmacro _WS_WAIT_HELPER
+  !insertmacro _WS_WAIT_HELPER preuninstall
 
   ; Only prompt interactively whether to delete machine-wide backup/quarantine vaults.
   ; Silent uninstalls always preserve %PROGRAMDATA%\WINSpeedster.
@@ -94,7 +96,8 @@
           ${EndIf}
           _ws_purge_data:
             ; Recursively delete real files and subdirectories while skipping any reparse point / junction.
-            nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "function Remove-SafeTree([string]$p) { $item = Get-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue; if (-not $item) { return }; if (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { return }; if ($item.PSIsContainer) { Get-ChildItem -LiteralPath $p -Force -ErrorAction SilentlyContinue | ForEach-Object { Remove-SafeTree $_.FullName }; try { [System.IO.Directory]::Delete($p, $false) } catch {} } else { try { [System.IO.File]::Delete($p) } catch {} } }; Remove-SafeTree \"$COMMONAPPDATA\WINSpeedster\""'
+            System::Call 'kernel32::SetEnvironmentVariableW(w "WS_NSIS_VAULT", w "$COMMONAPPDATA\WINSpeedster")'
+            nsExec::ExecToStack `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "function Remove-SafeTree([string]$$p) { $$item = Get-Item -LiteralPath $$p -Force -ErrorAction SilentlyContinue; if (-not $$item) { return }; if (($$item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { return }; if ($$item.PSIsContainer) { Get-ChildItem -LiteralPath $$p -Force -ErrorAction SilentlyContinue | ForEach-Object { Remove-SafeTree $$_.FullName }; try { [System.IO.Directory]::Delete($$p, $$false) } catch {} } else { try { [System.IO.File]::Delete($$p) } catch {} } }; Remove-SafeTree $$env:WS_NSIS_VAULT"`
             Pop $R4
             Pop $R5
           _ws_keep_data:
