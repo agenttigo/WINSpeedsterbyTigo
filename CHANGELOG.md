@@ -7,23 +7,29 @@ All notable changes to WINSpeedster by Tigo are listed here.
 ### Added
 
 - Added single-instance protection (`tauri-plugin-single-instance`) so relaunching the app focuses the existing window instead of opening conflicting processes.
-- Added a React `ErrorBoundary` fallback card with buttons to reload the window or export diagnostic details (plus a copy button).
 - Added a rotated local diagnostic logger (`ws.log` and `ws.log.1`, up to 2 MB total) with secret redaction, username path scrubbing, and an Export Log button in Settings.
 - Added cooperative cancellation (`cancel_operation`) for Deep Cleaner scan, Storage Map, Duplicate Finder, Malware Finder (quick and custom folder), and Windows System Repair (`sfc`, `DISM`, network reset, SSD TRIM). Admin repair commands cancel through a validated `cancel.flag` watcher in `ws-helper.exe` and Windows Job Object process tree termination.
-- Added an optional silent startup update check (`autoCheckUpdates`, enabled by default) with a sidebar update badge, portable mode notice in Settings and confirmation modal, and quick Whitelist action on security scan findings.
 - Added automated Vitest frontend tests (i18n parity, formatting helpers, `ErrorBoundary`, `Sidebar`, `SecurityView`, `SettingsView`) and a `ws-helper` CLI integration test suite, both wired into GitHub Actions CI.
+
+### Quality of Life
+
+- Added an optional silent startup update check (`autoCheckUpdates`, enabled by default) with a sidebar update badge (expanded pill and high-contrast collapsed dot).
+- Added a portable mode notice in Settings and the update confirmation modal so standalone executable users know automatic downloads launch the standard installer.
+- Added a quick Whitelist action directly on Malware Finder findings that keeps the row visible with a focusable `Whitelisted` badge and per-finding `aria-label` values.
+- Added interactive Cancel controls in `LoadingActivityBar` across Deep Cleaner, Storage Map, Duplicate Finder, Malware Finder (with live `security_scan` progress), and System Repair (closing the `networkReset` modal before running so Cancel stays reachable).
+- Added a React `ErrorBoundary` fallback card with buttons to reload the window or export diagnostic details (plus a copy button and scoped `role="alert"`).
+- Improved focus management and screen reader behavior (`aria-disabled` during cancellation, automatic focus return to triggering buttons, `aria-describedby` on the startup update switch, tab locking during active Storage and Security scans, and clearer `InlineBanner` info styling).
 
 ### Changed
 
-- Updated `src-tauri/windows/hooks.nsh` to close running `winspeedster.exe` instances before upgrade/uninstall and prompt interactively before deleting `%PROGRAMDATA%\WINSpeedster` vaults on uninstall (silent uninstalls always preserve vaults).
+- Updated `src-tauri/windows/hooks.nsh` to close running `winspeedster.exe` instances under `$INSTDIR` before upgrade or uninstall, show an interactive wait/retry prompt when `ws-helper.exe` is still busy, and ask before deleting `%PROGRAMDATA%\WINSpeedster` vaults on uninstall with reparse-point checks (silent uninstalls always preserve vaults).
 
-### Security & Accessibility
+### Security
 
 - Hardened diagnostic log redaction against JSON/colon-separated secrets, Unicode line separators and bidi controls, user profile paths, and UTF-8 boundary truncation panics.
-- Hardened diagnostic export path validation with full ancestor symlink/junction checks, Win32 trailing dot/space normalization, ADS rejection, and the full protected system and user path list.
+- Hardened diagnostic export path validation with full ancestor symlink/junction checks, Win32 trailing dot/space normalization, ADS rejection, atomic `MoveFileExW` replacement on Windows, and the full protected system and user path list.
 - Added bounded 1 MB pipe draining, hard command deadlines, and Windows Job Object process tree cleanup inside `run_cmd_cancellable`.
 - Hardened `ws-helper` termination on cancel/timeout (`TerminateProcess` before IPC cleanup), symlink-safe `cancel.flag` checks, non-overlapping `run_system_repair` enforcement, `log_frontend_error` rate limiting, `scan_cleaner` error sanitization, and broad-path whitelist blocking.
-- Improved focus management and screen reader announcements on cancellation (`aria-disabled`, focus restoration, per-finding `aria-label` values, scoped `role="alert"` in `ErrorBoundary`, `aria-describedby` on the startup update switch, tab locking during active Storage/Security scans, and modal dismissal before `networkReset` executes).
 
 ## [0.4.0] - 2026-12-30
 
