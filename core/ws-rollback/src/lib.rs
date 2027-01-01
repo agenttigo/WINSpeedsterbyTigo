@@ -300,7 +300,7 @@ mod tests {
         let (store, dir) = temp_store("settings");
         let defaults = store.load_settings();
         assert_eq!(defaults.language, "hu");
-        assert_eq!(defaults.theme, "light");
+        assert_eq!(defaults.theme, "system");
         assert!(!defaults.auto_restore_point);
         assert!(!defaults.has_virustotal_api_key);
 
@@ -319,6 +319,13 @@ mod tests {
         assert!(reloaded.auto_restore_point);
         assert_eq!(reloaded.whitelist_paths, vec!["C:\\Keep"]);
         assert!(!reloaded.has_virustotal_api_key);
+
+        let back_to_system = AppSettings {
+            theme: "system".to_string(),
+            ..reloaded
+        };
+        store.save_settings(&back_to_system).unwrap();
+        assert_eq!(store.load_settings().theme, "system");
         let _ = fs::remove_dir_all(dir);
     }
 

@@ -74,7 +74,7 @@ const mockOverview: SystemOverview = {
   isPortable: false,
   isMockMode: true,
   platformLabel: "Browser UI Preview",
-  appVersion: "0.5.0",
+  appVersion: "0.6.0",
 };
 
 const mockCleanerScan: CleanerScanResult = {
@@ -124,7 +124,7 @@ const mockCleanerScan: CleanerScanResult = {
 
 let browserSettings: AppSettings = {
   language: "hu",
-  theme: "light",
+  theme: "system",
   autoRestorePoint: false,
   whitelistPaths: [],
   hasVirustotalApiKey: false,
@@ -694,8 +694,8 @@ export const api = {
   async checkAppUpdate(): Promise<AppUpdateInfo> {
     if (!isTauri) {
       return {
-        currentVersion: "0.5.0",
-        latestVersion: "0.5.0",
+        currentVersion: "0.6.0",
+        latestVersion: "0.6.0",
         updateAvailable: false,
         releaseUrl: "https://github.com/agenttigo/WINSpeedsterbyTigo/releases",
         installerName: null,

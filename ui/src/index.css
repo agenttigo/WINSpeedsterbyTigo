@@ -38,7 +38,7 @@
   --ws-bezel-bg: rgba(13, 13, 16, 0.04);
 
   --ws-glass-border: rgba(13, 13, 16, 0.08);
-  --ws-input-border: rgba(13, 13, 16, 0.34);
+  --ws-input-border: rgba(13, 13, 16, 0.48);
   --ws-glass-rim: inset 0 1px 0 rgba(255, 255, 255, 0.96), inset 0 -1px 0 rgba(13, 13, 16, 0.03);
   --ws-shadow: 0 12px 32px -18px rgba(13, 13, 16, 0.14), 0 1px 3px rgba(13, 13, 16, 0.05);
   --ws-shadow-hover: 0 18px 40px -18px rgba(13, 13, 16, 0.2), 0 2px 8px rgba(13, 13, 16, 0.06);
@@ -58,7 +58,7 @@
   --ws-pill-hover: rgba(13, 13, 16, 0.1);
   --ws-row-hover: rgba(13, 13, 16, 0.025);
 
-  --ws-switch-track: #d4d4dc;
+  --ws-switch-track: #c4c4cf;
   --ws-switch-thumb: #ffffff;
 
   /* Surgical Crimson Red (#DC1E24 for fills/icons, #B4161C for high-contrast text) */
@@ -80,6 +80,53 @@
   --ws-shimmer-b: rgba(13, 13, 16, 0.1);
 
   color-scheme: light;
+}
+
+/* Mirror dark tokens before JS hydrates data-theme to avoid a light flash on Dark OS (CSP-safe). */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --ws-canvas: #09090c;
+    --ws-canvas-glow-1: rgba(255, 255, 255, 0.05);
+    --ws-canvas-glow-2: rgba(220, 30, 36, 0.13);
+    --ws-canvas-glow-3: rgba(255, 255, 255, 0.035);
+    --ws-chrome-bg: rgba(22, 22, 27, 0.78);
+    --ws-panel-bg: linear-gradient(180deg, rgba(28, 28, 34, 0.92) 0%, rgba(20, 20, 25, 0.92) 100%);
+    --ws-panel-solid: #17171c;
+    --ws-subtle-bg: rgba(16, 16, 20, 0.86);
+    --ws-bezel-bg: rgba(255, 255, 255, 0.045);
+    --ws-glass-border: rgba(255, 255, 255, 0.1);
+    --ws-input-border: rgba(255, 255, 255, 0.34);
+    --ws-glass-rim: inset 0 1px 0 rgba(255, 255, 255, 0.1), inset 0 -1px 0 rgba(0, 0, 0, 0.35);
+    --ws-shadow: 0 14px 36px -16px rgba(0, 0, 0, 0.65), 0 1px 2px rgba(0, 0, 0, 0.45);
+    --ws-shadow-hover: 0 20px 44px -16px rgba(0, 0, 0, 0.78);
+    --ws-ink: #f5f5f7;
+    --ws-ink-secondary: #c0c0ca;
+    --ws-ink-muted: #9a9aa6;
+    --ws-active-bg: #272730;
+    --ws-active-ink: #f7f7f9;
+    --ws-active-border: rgba(255, 255, 255, 0.14);
+    --ws-btn-dark-bg: #f4f4f6;
+    --ws-btn-dark-ink: #0d0d10;
+    --ws-pill-bg: rgba(255, 255, 255, 0.075);
+    --ws-pill-hover: rgba(255, 255, 255, 0.13);
+    --ws-row-hover: rgba(255, 255, 255, 0.035);
+    --ws-switch-track: #3a3a44;
+    --ws-switch-thumb: #f5f5f7;
+    --ws-red: #dc1e24;
+    --ws-red-hover: #c6191f;
+    --ws-red-text: #ff6b70;
+    --ws-red-soft: rgba(220, 30, 36, 0.17);
+    --ws-red-ring: rgba(255, 107, 112, 0.34);
+    --ws-seg-1: #f4f4f6;
+    --ws-seg-2: #ff5a60;
+    --ws-seg-3: #a8a8b5;
+    --ws-seg-4: #7d7d8a;
+    --ws-seg-5: #555562;
+    --ws-seg-6: #383842;
+    --ws-shimmer-a: rgba(255, 255, 255, 0.05);
+    --ws-shimmer-b: rgba(255, 255, 255, 0.11);
+    color-scheme: dark;
+  }
 }
 
 :root[data-theme="dark"] {

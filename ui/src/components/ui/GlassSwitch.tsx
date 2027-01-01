@@ -30,7 +30,7 @@ export function GlassSwitch({
     >
       <span
         aria-hidden="true"
-        className={`inline-block h-[18px] w-[18px] rounded-full bg-white shadow-sm transition-transform duration-200 ${
+        className={`inline-block h-[18px] w-[18px] rounded-full bg-[var(--ws-switch-thumb)] shadow-sm transition-transform duration-200 ${
           checked ? "translate-x-[22px]" : "translate-x-[2px]"
         }`}
       />

@@ -55,7 +55,9 @@ jobs:
         run: pnpm --dir ui test
 
       - name: Build frontend
-        run: pnpm --dir ui build
+        run: |
+          pnpm --dir ui build
+          pnpm --dir ui build:installer
 
       - name: Run Rust unit tests
         run: cargo test --workspace --locked
@@ -81,6 +83,37 @@ jobs:
 
       - name: Build Windows portable exe and installers
         run: cargo tauri build --config src-tauri/tauri.release.conf.json --target x86_64-pc-windows-msvc --bundles nsis,msi -- --locked
+
+      - name: Build Liquid Glass Setup wrapper
+        shell: pwsh
+        run: |
+          $nsisList = @(Get-ChildItem "target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe")
+          if ($nsisList.Count -ne 1) {
+            throw "Expected exactly 1 NSIS setup executable, found $($nsisList.Count)."
+          }
+          $nsisExe = $nsisList[0]
+          $maxBytes = 150 * 1024 * 1024
+          if ($nsisExe.Length -le 0 -or $nsisExe.Length -gt $maxBytes) {
+            throw "NSIS payload size out of bounds: $($nsisExe.Length) bytes."
+          }
+          $wrapperExe = "target/x86_64-pc-windows-msvc/release/ws-installer.exe"
+          Remove-Item -Force $wrapperExe -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force -Path "installer/payload" | Out-Null
+          try {
+            Copy-Item $nsisExe.FullName "installer/payload/nsis-setup.exe" -Force
+            $hash = (Get-FileHash -Algorithm SHA256 -Path "installer/payload/nsis-setup.exe").Hash.ToLower()
+            Set-Content -Path "installer/payload/nsis-setup.sha256" -Value $hash -NoNewline -Encoding ascii
+            cargo build --manifest-path installer/Cargo.toml --features embed-payload --target x86_64-pc-windows-msvc --release --locked
+            if ($LASTEXITCODE -ne 0) {
+              throw "cargo build for ws-installer failed with exit code $LASTEXITCODE"
+            }
+            if (-not (Test-Path $wrapperExe)) {
+              throw "ws-installer.exe was not produced at $wrapperExe"
+            }
+            Copy-Item $wrapperExe $nsisExe.FullName -Force
+          } finally {
+            Remove-Item -Recurse -Force "installer/payload" -ErrorAction SilentlyContinue
+          }
 
       - name: Generate SHA-256 checksums
         if: github.event_name != 'pull_request'
@@ -159,6 +192,7 @@ jobs:
           mkdir -p release-flat
           find release-assets -type f ! -name 'SHA256SUMS.txt' -exec cp {} release-flat/ \;
           find release-assets -type f -name 'SHA256SUMS.txt' -exec cat {} + | sort -u > release-flat/SHA256SUMS.txt
+          (cd release-flat && sha256sum -c SHA256SUMS.txt)
           ls -lh release-flat
 
       - name: Extract release notes from CHANGELOG.md

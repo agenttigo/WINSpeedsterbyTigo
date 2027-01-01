@@ -251,7 +251,7 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self {
             language: "hu".to_string(),
-            theme: "light".to_string(),
+            theme: "system".to_string(),
             auto_restore_point: false,
             whitelist_paths: Vec::new(),
             has_virustotal_api_key: false,

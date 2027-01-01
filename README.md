@@ -12,7 +12,8 @@ Most Windows maintenance tools either push subscriptions, sit in your system tra
 - **No ads, no upsells, no registry snake oil:** Skips placebo registry cleaners and resident antivirus clones that fight Windows Defender.
 - **Reversible by design:** Startup entries, tweaks, service profiles, and DNS presets support 1-click Undo. Drivers can be exported before updates, files sent to quarantine keep SHA-256 integrity checks, and System Restore Points live in one place.
 - **Privilege separated (`CWE-250`):** The interface runs unprivileged (`asInvoker`). Only actions that genuinely require administrator rights call the narrow, offline `ws-helper.exe` broker through a standard Windows UAC prompt.
-- **Bilingual UI:** Switch cleanly between Hungarian (`HU`) and English (`EN`), and between light and dark themes.
+- **Bilingual UI and live theme sync:** Switch cleanly between Hungarian (`HU`) and English (`EN`), and between `System` (follows Windows light/dark live), `Light`, and `Dark` modes.
+- **Matching Liquid Glass installer:** The Windows `-setup.exe` wrapper shares the app's visual design, language toggle, and theme switcher, detects clean installs, upgrades, repairs, downgrades, or uninstall runs, and verifies the embedded NSIS payload with SHA-256 before running.
 
 ## Tools It Can Replace
 
@@ -66,8 +67,9 @@ core/
   ws-security/   Signatures, heuristics, Defender audit, hash lookup, quarantine
   ws-rollback/   Settings, secret store, action history, redacted diagnostic logger
   ws-helper/     Offline admin UAC helper broker
+installer/       Liquid Glass setup wrapper (ws-installer, embed-payload)
 src-tauri/       Tauri v2 desktop shell, single-instance guard, updater, IPC commands
-ui/              React 19 + TypeScript + Tailwind CSS v4 frontend (Vitest tests)
+ui/              React 19 + TypeScript + Tailwind CSS v4 frontend (app + setup UI, Vitest)
 ```
 
 On macOS and Linux, `MockWindowsProvider` displays live host telemetry and maps Windows paths into an isolated sandbox folder so UI and core flows can be developed locally.
@@ -88,8 +90,9 @@ cargo test --workspace --locked
 # Run desktop app in dev mode
 cargo tauri dev
 
-# Build frontend only
+# Build main and installer frontends
 pnpm --dir ui build
+pnpm --dir ui build:installer
 ```
 
 ## Windows Releases & Verification

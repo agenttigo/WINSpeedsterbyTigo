@@ -1,0 +1,39 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "WINSpeedster Setup",
+  "version": "0.6.0",
+  "identifier": "io.tigo.winspeedster.setup",
+  "build": {
+    "beforeDevCommand": "pnpm --dir ../ui dev:installer",
+    "devUrl": "http://localhost:1421/installer.html",
+    "beforeBuildCommand": "pnpm --dir ../ui build:installer",
+    "frontendDist": "../ui/dist-installer"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "WINSpeedster Setup",
+        "width": 600,
+        "height": 640,
+        "minWidth": 560,
+        "minHeight": 580,
+        "center": true,
+        "resizable": false
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    }
+  },
+  "bundle": {
+    "active": false,
+    "icon": [
+      "../src-tauri/icons/32x32.png",
+      "../src-tauri/icons/128x128.png",
+      "../src-tauri/icons/128x128@2x.png",
+      "../src-tauri/icons/icon.icns",
+      "../src-tauri/icons/icon.ico"
+    ]
+  }
+}

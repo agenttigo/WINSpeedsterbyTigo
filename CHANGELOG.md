@@ -2,6 +2,38 @@
 
 All notable changes to WINSpeedster by Tigo are listed here, grouped consistently by what changed compared to the previous release.
 
+## [0.6.0] - 2027-01-01
+
+### New Features
+
+- Added live OS theme support (`system`, `light`, `dark`) as the default mode across the app and the setup wrapper, updating instantly when Windows switches themes (`useResolvedTheme`).
+- Added a custom Liquid Glass setup wrapper (`installer/`, `ws-installer`) built with Tauri v2 and React 19. It detects clean installs, upgrades, repairs, downgrades, or uninstall runs, shows an active `ws-helper.exe` warning with recheck, exposes a collapsible MIT License (`agenttigo`), asks for confirmation before downgrading or uninstalling, and optionally triggers the interactive vault-delete prompt.
+- Updated GitHub Actions (`build-windows.yml`) to build `ui/dist-installer/index.html`, embed the built NSIS `-setup.exe` and its lowercase SHA-256 digest (`--features embed-payload`), and verify `SHA256SUMS.txt` in the `release` job before publishing.
+
+### Quality of Life
+
+- Added a CSP-safe `@media (prefers-color-scheme: dark)` fallback in `index.css` so dark-mode desktops do not see a light flash before JavaScript mounts.
+- Updated `Sidebar` and `SettingsView` with `Monitor`/`Sun`/`Moon` icons, shared `getNextTheme` cycling, explicit next-state labels on theme and language buttons, and serialized settings saves.
+- Updated `LoadingActivityBar` with `valueFormat="percent"` for the setup wrapper, gated UAC hints to actual admin stages, kept `Launch WINSpeedster` as the primary action after install/upgrade success, and styled cancelled UAC prompts neutrally.
+- Fixed `ConfirmModal` focus handling so toggling controls inside modal children keeps focus stable and traps `Tab` when busy.
+- Decoupled `BaseErrorBoundary` from main-app IPC commands so `ws-installer` shows a clean crash card without broken log export controls.
+- Raised light-mode `--ws-input-border` contrast (`rgba(13, 13, 16, 0.48)`) to meet WCAG 1.4.11 non-text contrast and added keyboard-scrollable `role="region"` semantics for the MIT license text.
+- Added Vitest coverage for `useResolvedTheme` and `InstallerApp`, plus en-dash checks across both HU and EN dictionaries.
+
+### Changes
+
+- Changed default `AppSettings.theme` from `"light"` to `"system"` (`core/ws-types`, `ui/src/App.tsx`, `ui/src/lib/api.ts`).
+- Replaced broad `core:default` capabilities in `ws-installer` with `core:event:allow-listen` and `core:event:allow-unlisten`.
+- Updated `README.md` and `SECURITY.md` to document `system` theme support and the `ws-installer` security model.
+
+### Security
+
+- Hardened `ws-installer` DLL and process safety with `SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)`, explicit `System32` `lpDirectory` on `ShellExecuteExW`, `SEE_MASK_NOASYNC`, `current_dir` pinning on app launch, and image-path checks when detecting `ws-helper.exe`.
+- Hardened payload staging in `ws-installer` with full ancestor symlink/junction checks, protected directory DACLs (`D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;OW)`), `FILE_FLAG_OPEN_REPARSE_POINT`, `FILE_SHARE_READ` handle locking across execution, stale staging dir cleanup, and branchless constant-time SHA-256 verification before launching.
+- Hardened uninstall detection to verify `DisplayName` (and `Publisher` when present), prefer `HKLM` over `HKCU`, require an explicit `InstallLocation`, reject `Temp`/`Downloads` directories, hold an open `FILE_SHARE_READ` handle on `uninstall.exe`, and display the resolved `uninstall.exe` path in the confirmation modal.
+- Added a backend `AtomicBool` concurrency guard in `ws-installer`, rejected silent downgrades unless `--allow-downgrade` is passed, used non-panicking `args_os()` parsing with distinct exit codes, tightened `nav-guard` (`about:blank` and no port on `tauri.localhost`), and dropped `blob:` from installer CSP `img-src`.
+- Hardened the CI wrapper build step to remove stale `ws-installer.exe`, assert payload bounds (`<= 150 MB`), check `$LASTEXITCODE`, and verify `sha256sum -c SHA256SUMS.txt` before uploading release assets.
+
 ## [0.5.0] - 2026-12-31
 
 ### New Features

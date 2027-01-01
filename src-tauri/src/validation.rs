@@ -87,7 +87,7 @@ pub fn validate_settings(settings: &AppSettings) -> Result<(), String> {
     if !matches!(settings.language.as_str(), "hu" | "en") {
         return Err("Unsupported language setting.".to_string());
     }
-    if !matches!(settings.theme.as_str(), "light" | "dark") {
+    if !matches!(settings.theme.as_str(), "system" | "light" | "dark") {
         return Err("Unsupported theme setting.".to_string());
     }
     if settings.whitelist_paths.len() > 100 {

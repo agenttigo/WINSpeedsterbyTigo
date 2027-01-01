@@ -8,6 +8,7 @@ export interface LoadingActivityBarProps {
   longWaitThresholdSec?: number;
   current?: number;
   total?: number;
+  valueFormat?: "ratio" | "percent";
   variant?: "panel" | "embedded" | "compact";
   tone?: "crimson" | "obsidian";
   showElapsed?: boolean;
@@ -49,6 +50,7 @@ export function LoadingActivityBar({
   longWaitThresholdSec = 10,
   current,
   total,
+  valueFormat = "ratio",
   variant = "panel",
   tone = "crimson",
   showElapsed = true,
@@ -69,6 +71,9 @@ export function LoadingActivityBar({
   const pct = isDeterminate
     ? Math.max(0.02, Math.min(1, current / total))
     : 0;
+  const pctText = isDeterminate ? `${Math.round((current / total) * 100)}%` : "";
+  const formattedValue =
+    isDeterminate && valueFormat === "percent" ? pctText : `${current} / ${total}`;
 
   const showHint = Boolean(longWaitHint && elapsedSec >= longWaitThresholdSec);
   const secondaryText = showHint ? longWaitHint : detail;
@@ -114,7 +119,11 @@ export function LoadingActivityBar({
               {cancelling && cancelLabel ? `${title} (${cancelLabel})` : title}
             </div>
             {secondaryText && (
-              <div className="mt-0.5 truncate text-[12px] leading-snug text-[var(--ws-ink-muted)]">
+              <div
+                className={`mt-0.5 text-[12px] leading-snug text-[var(--ws-ink-muted)] ${
+                  variant === "compact" ? "truncate" : "break-words"
+                }`}
+              >
                 {secondaryText}
               </div>
             )}
@@ -125,7 +134,7 @@ export function LoadingActivityBar({
         <div className="tabular-nums shrink-0 flex items-center gap-2 pt-0.5 text-[11.5px] font-medium text-[var(--ws-ink-muted)]">
           {isDeterminate && (
             <span className="font-semibold text-[var(--ws-ink)]">
-              {current} / {total}
+              {formattedValue}
             </span>
           )}
           {showElapsed && (
@@ -156,7 +165,7 @@ export function LoadingActivityBar({
         aria-valuemin={isDeterminate ? 0 : undefined}
         aria-valuemax={isDeterminate ? total : undefined}
         aria-valuenow={isDeterminate ? current : undefined}
-        aria-valuetext={isDeterminate ? `${current} / ${total}` : undefined}
+        aria-valuetext={isDeterminate ? formattedValue : undefined}
         className="ws-progress-track"
         style={{ color: toneColor }}
       >

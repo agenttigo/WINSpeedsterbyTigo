@@ -9,7 +9,10 @@ import {
   FileArrowDown,
   FloppyDisk,
   FolderPlus,
+  Monitor,
+  Moon,
   Plus,
+  Sun,
   Trash,
 } from "@phosphor-icons/react";
 import tigerMark from "../assets/tiger-mark.png";
@@ -228,8 +231,9 @@ export function SettingsView({
             value={settings.theme}
             onChange={(t) => commit({ ...settings, theme: t })}
             options={[
-              { id: "light", label: dict.themeLight },
-              { id: "dark", label: dict.themeDark },
+              { id: "system", label: dict.themeSystem, icon: Monitor },
+              { id: "light", label: dict.themeLight, icon: Sun },
+              { id: "dark", label: dict.themeDark, icon: Moon },
             ]}
           />
         </div>

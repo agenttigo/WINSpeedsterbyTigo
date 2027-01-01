@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { useEffect, useId, useRef } from "react";
 import { Warning } from "@phosphor-icons/react";
 import { LoadingActivityBar } from "./ui/LoadingActivityBar";
@@ -18,6 +19,7 @@ interface ConfirmModalProps {
   busyDetail?: string;
   busyCurrent?: number;
   busyTotal?: number;
+  children?: ReactNode;
 }
 
 const MAX_HIGHLIGHTS = 8;
@@ -38,35 +40,49 @@ export function ConfirmModal({
   busyDetail,
   busyCurrent,
   busyTotal,
+  children,
 }: ConfirmModalProps) {
   const titleId = useId();
   const bodyId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
   const cancelBtnRef = useRef<HTMLButtonElement>(null);
   const prevFocusRef = useRef<HTMLElement | null>(null);
+  const onCancelRef = useRef(onCancel);
+  const busyRef = useRef(busy);
+  onCancelRef.current = onCancel;
+  busyRef.current = busy;
 
+  // Save/restore focus strictly on open transitions so parent re-renders never steal focus from children.
   useEffect(() => {
     if (!open) return;
     prevFocusRef.current = document.activeElement as HTMLElement | null;
     const focusTimer = window.setTimeout(() => cancelBtnRef.current?.focus(), 0);
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !busy) {
+      if (e.key === "Escape" && !busyRef.current) {
         e.preventDefault();
-        onCancel();
+        onCancelRef.current();
         return;
       }
       if (e.key === "Tab" && dialogRef.current) {
         const focusable = dialogRef.current.querySelectorAll<HTMLElement>(
           'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
         );
-        if (focusable.length === 0) return;
+        if (focusable.length === 0) {
+          e.preventDefault();
+          dialogRef.current.focus();
+          return;
+        }
         const first = focusable[0];
         const last = focusable[focusable.length - 1];
-        if (e.shiftKey && document.activeElement === first) {
+        const active = document.activeElement as HTMLElement | null;
+        if (!active || !dialogRef.current.contains(active)) {
+          e.preventDefault();
+          first.focus();
+        } else if (e.shiftKey && (active === first || active === dialogRef.current)) {
           e.preventDefault();
           last.focus();
-        } else if (!e.shiftKey && document.activeElement === last) {
+        } else if (!e.shiftKey && active === last) {
           e.preventDefault();
           first.focus();
         }
@@ -79,7 +95,7 @@ export function ConfirmModal({
       window.removeEventListener("keydown", onKeyDown);
       prevFocusRef.current?.focus?.();
     };
-  }, [open, busy, onCancel]);
+  }, [open]);
 
   if (!open) return null;
 
@@ -95,11 +111,12 @@ export function ConfirmModal({
     >
       <div
         ref={dialogRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
         aria-describedby={bodyId}
-        className="glass-bezel glass-chrome ws-modal-enter w-full max-w-md"
+        className="glass-bezel glass-chrome ws-modal-enter w-full max-w-md focus:outline-none"
       >
         <div className="glass-bezel-core p-6">
           <div className="flex items-start gap-3.5">
@@ -139,6 +156,8 @@ export function ConfirmModal({
               )}
             </ul>
           )}
+
+          {children}
 
           {busy && (
             <LoadingActivityBar

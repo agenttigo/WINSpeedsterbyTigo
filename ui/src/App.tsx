@@ -4,6 +4,7 @@ import { Sidebar } from "./components/Sidebar";
 import { ToastProvider, useToast } from "./components/ui/ToastProvider";
 import { api } from "./lib/api";
 import { getDict } from "./lib/i18n";
+import { getNextTheme, useResolvedTheme } from "./lib/useResolvedTheme";
 import type {
   AppSettings,
   AppUpdateInfo,
@@ -43,7 +44,7 @@ function AppShell() {
   );
   const [settings, setSettings] = useState<AppSettings>({
     language: "hu",
-    theme: "light",
+    theme: "system",
     autoRestorePoint: false,
     whitelistPaths: [],
     hasVirustotalApiKey: false,
@@ -65,12 +66,12 @@ function AppShell() {
   const { pushToast, setCloseLabel } = useToast();
 
   const dict = getDict(settings.language);
+  useResolvedTheme(settings.theme);
 
   useEffect(() => {
-    document.documentElement.setAttribute("data-theme", settings.theme);
     document.documentElement.lang = settings.language;
     setCloseLabel(dict.close);
-  }, [settings.theme, settings.language, dict.close, setCloseLabel]);
+  }, [settings.language, dict.close, setCloseLabel]);
 
   const navigate = useCallback((tab: NavTab) => {
     setActiveTab(tab);
@@ -154,9 +155,13 @@ function AppShell() {
   }, []);
 
   const handleSaveSettings = async (next: AppSettings) => {
-    await api.saveSettings(next);
-    settingsRef.current = next;
-    setSettings(next);
+    const run = settingsSaveQueueRef.current.then(async () => {
+      await api.saveSettings(next);
+      settingsRef.current = next;
+      setSettings(next);
+    });
+    settingsSaveQueueRef.current = run.catch(() => {});
+    return run;
   };
 
   const handleAddWhitelistPath = useCallback(
@@ -181,13 +186,14 @@ function AppShell() {
   );
 
   const handleToggleLang = async () => {
-    const nextLang = settings.language === "hu" ? "en" : "hu";
-    await handleSaveSettings({ ...settings, language: nextLang });
+    const current = settingsRef.current;
+    const nextLang = current.language === "hu" ? "en" : "hu";
+    await handleSaveSettings({ ...current, language: nextLang });
   };
 
   const handleToggleTheme = async () => {
-    const nextTheme = settings.theme === "dark" ? "light" : "dark";
-    await handleSaveSettings({ ...settings, theme: nextTheme });
+    const current = settingsRef.current;
+    await handleSaveSettings({ ...current, theme: getNextTheme(current.theme) });
   };
 
   const handleSmartScan = async () => {
@@ -230,7 +236,7 @@ function AppShell() {
         theme={settings.theme}
         onToggleTheme={handleToggleTheme}
         isMockMode={overview?.isMockMode ?? false}
-        appVersion={overview?.appVersion ?? "0.5.0"}
+        appVersion={overview?.appVersion ?? "0.6.0"}
         overviewLoaded={overviewLoaded}
         hasUpdate={Boolean(updateInfo?.updateAvailable)}
         latestVersion={updateInfo?.latestVersion}
@@ -343,7 +349,7 @@ function AppShell() {
           <div className={paneClass("settings")}>
             <SettingsView
               settings={settings}
-              appVersion={overview?.appVersion ?? "0.5.0"}
+              appVersion={overview?.appVersion ?? "0.6.0"}
               isPortable={overview?.isPortable ?? false}
               updateInfo={updateInfo}
               onUpdateInfoChange={setUpdateInfo}

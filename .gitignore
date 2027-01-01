@@ -4,7 +4,9 @@
 /src-tauri/binaries/
 /releases/
 /ui/dist/
+/ui/dist-installer/
 /ui/node_modules/
+/installer/payload/
 
 # OS & editor files
 .DS_Store

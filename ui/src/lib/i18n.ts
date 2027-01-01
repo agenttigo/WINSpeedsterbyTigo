@@ -161,8 +161,13 @@ const hu = {
   settingsSubtitle: "Nyelv, megjelenés, kizárási lista és API kulcs.",
   languageLabel: "Felület nyelve",
   themeLabel: "Megjelenés",
+  themeSystem: "Rendszer",
   themeLight: "Világos",
   themeDark: "Sötét",
+  themeCycleLabel: (current: string, next: string) =>
+    `Téma: ${current} (váltás: ${next})`,
+  langSwitchLabel: (current: string, next: string) =>
+    `Nyelv: ${current} (váltás: ${next})`,
   autoRpLabel: "Automatikus visszaállítási pont takarítás előtt",
   autoRpDesc:
     "Ha rendszergazdaként fut az app, törlés előtt automatikusan készít Restore Pointot.",
@@ -179,11 +184,11 @@ const hu = {
     "WINSpeedster by Tigo: reklámmentes Windows karbantartó Rust és Tauri v2 alapokon.",
   changelogTitle: "Újdonságok",
   changelogItems: [
-    "Egypéldányos működés (single-instance), React Error Boundary és rotált diagnosztikai napló (ws.log) exportálása a Beállításokban.",
-    "Megszakítható hosszú műveletek: Megszakítás gomb a Takarítóban, Tárhely-elemzőben, Duplikátumkeresőben, Kártevőkeresőben és Rendszerjavítóban.",
-    "Telepítő-finomhangolás: futó alkalmazás szabályos lezárása frissítéskor, eltávolításkor választható %PROGRAMDATA% mentéstörlés.",
-    "Indításkori csendes frissítésjelzés az oldalsávon, hordozható mód tájékoztató és gyors Fehérlistára gomb a biztonsági találatoknál.",
-    "Automatizált frontend tesztek (Vitest) és ws-helper CLI integrációs ellenőrzés a CI-ban.",
+    "Rendszer témakövetés (System / Világos / Sötét): az app és a telepítő élőben követi a Windows világos/sötét módját.",
+    "Egyedi Apple Liquid Glass telepítő (ws-installer): HU/EN nyelv, témaváltó, élő százalékos folyamatjelző és frissítés/javítás/eltávolítás kezelés.",
+    "Biztonsági szigorítás a telepítőben: szigorú HKLM/HKCU registry ellenőrzés, reparse-védett kicsomagolás, védett DACL, System32 munkakönyvtár és SHA-256 ellenőrzés.",
+    "Sötét mód villanásmentes indulása CSS media query alapértelmezéssel és pontosított WCAG 1.4.11 világos kontraszttal.",
+    "Fejlesztett fókuszkezelés a ConfirmModal ablakban és különálló BaseErrorBoundary a telepítőben.",
   ],
 
   // Stability, Cancellation & Diagnostics (v0.5.0)
@@ -700,8 +705,13 @@ const en: typeof hu = {
   settingsSubtitle: "Language, appearance, exclusion list, and API key.",
   languageLabel: "Interface language",
   themeLabel: "Appearance",
+  themeSystem: "System",
   themeLight: "Light",
   themeDark: "Dark",
+  themeCycleLabel: (current: string, next: string) =>
+    `Theme: ${current} (switch to ${next})`,
+  langSwitchLabel: (current: string, next: string) =>
+    `Language: ${current} (switch to ${next})`,
   autoRpLabel: "Auto-create restore point before cleaning",
   autoRpDesc:
     "When running elevated, creates a System Restore Point before deleting files.",
@@ -718,11 +728,11 @@ const en: typeof hu = {
     "WINSpeedster by Tigo: ad-free Windows maintenance utility built on Rust and Tauri v2.",
   changelogTitle: "What's new",
   changelogItems: [
-    "Added single-instance protection, a React Error Boundary, and a rotated diagnostic log (ws.log) with export in Settings.",
-    "Added cooperative cancellation for long-running operations in Cleaner, Storage Map, Duplicate Finder, Malware Finder, and System Repair.",
-    "Improved NSIS installer hooks to close running app instances before upgrade and ask before deleting %PROGRAMDATA% vaults on uninstall.",
-    "Added optional silent startup update check with sidebar badge, portable mode notice, and quick Whitelist action on security findings.",
-    "Added automated Vitest UI tests and ws-helper CLI integration checks in CI.",
+    "Added live OS theme following (System, Light, Dark) across both the main app and the setup wrapper.",
+    "Added a custom Liquid Glass setup wrapper (ws-installer) with HU/EN UI, theme switcher, percent progress bar, and clean/upgrade/repair/downgrade/uninstall modes.",
+    "Hardened installer trust boundaries: strict HKLM/DisplayName registry verification, ancestor reparse checks, protected staging DACL, System32 working directory, and locked SHA-256 verification.",
+    "Added CSS prefers-color-scheme fallback to prevent light flashes on Dark OS and raised light-mode control border contrast for WCAG 1.4.11.",
+    "Decoupled BaseErrorBoundary for the installer and fixed ConfirmModal focus trapping when toggling child controls.",
   ],
 
   // Stability, Cancellation & Diagnostics (v0.5.0)

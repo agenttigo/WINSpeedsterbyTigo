@@ -1,11 +1,13 @@
 {
   "name": "winspeedster-ui",
   "private": true,
-  "version": "0.5.0",
+  "version": "0.6.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:installer": "vite --config vite.installer.config.ts",
     "build": "tsc --noEmit && vite build",
+    "build:installer": "tsc --noEmit && vite build --config vite.installer.config.ts",
     "test": "vitest run",
     "preview": "vite preview"
   },

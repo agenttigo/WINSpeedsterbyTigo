@@ -1,5 +1,5 @@
 export type Lang = "hu" | "en";
-export type Theme = "light" | "dark";
+export type Theme = "system" | "light" | "dark";
 
 export type NavTab =
   | "dashboard"

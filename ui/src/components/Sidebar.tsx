@@ -6,6 +6,7 @@ import {
   Gauge,
   GearSix,
   HardDrive,
+  Monitor,
   Moon,
   ShieldCheck,
   SquaresFour,
@@ -13,6 +14,7 @@ import {
 } from "@phosphor-icons/react";
 import tigerMark from "../assets/tiger-mark.png";
 import type { Dict } from "../lib/i18n";
+import { getNextTheme } from "../lib/useResolvedTheme";
 import type { Lang, NavTab, Theme } from "../lib/types";
 
 interface SidebarProps {
@@ -173,24 +175,43 @@ export function Sidebar({
           )}
 
           <div className="flex flex-col items-center gap-1.5 lg:flex-row">
-            <button
-              type="button"
-              onClick={onToggleTheme}
-              aria-label={theme === "dark" ? dict.themeLight : dict.themeDark}
-              title={theme === "dark" ? dict.themeLight : dict.themeDark}
-              className="btn-ghost flex h-7 w-7 items-center justify-center rounded-[8px] p-0"
-            >
-              {theme === "dark" ? (
-                <Sun size={14} weight="duotone" aria-hidden="true" />
-              ) : (
-                <Moon size={14} weight="duotone" aria-hidden="true" />
-              )}
-            </button>
+            {(() => {
+              const themeName = (t: Theme) =>
+                t === "system"
+                  ? dict.themeSystem
+                  : t === "light"
+                    ? dict.themeLight
+                    : dict.themeDark;
+              const label = dict.themeCycleLabel(
+                themeName(theme),
+                themeName(getNextTheme(theme))
+              );
+              return (
+                <button
+                  type="button"
+                  onClick={onToggleTheme}
+                  aria-label={label}
+                  title={label}
+                  className="btn-ghost flex h-7 w-7 items-center justify-center rounded-[8px] p-0"
+                >
+                  {theme === "system" ? (
+                    <Monitor size={14} weight="duotone" aria-hidden="true" />
+                  ) : theme === "dark" ? (
+                    <Moon size={14} weight="duotone" aria-hidden="true" />
+                  ) : (
+                    <Sun size={14} weight="duotone" aria-hidden="true" />
+                  )}
+                </button>
+              );
+            })()}
 
             <button
               type="button"
               onClick={onToggleLang}
-              aria-label={`${dict.languageLabel}: ${lang === "hu" ? "Magyar" : "English"}`}
+              aria-label={dict.langSwitchLabel(
+                lang === "hu" ? "Magyar" : "English",
+                lang === "hu" ? "English" : "Magyar"
+              )}
               title={`${dict.languageLabel}: HU / EN`}
               className="btn-ghost h-7 rounded-[8px] px-2 text-[11px] font-bold"
             >
