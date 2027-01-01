@@ -110,7 +110,7 @@ pub fn classify_install_mode(installed_version: Option<&str>, target_version: &s
     }
 }
 
-#[cfg(any(windows, test))]
+#[cfg(any(all(windows, feature = "embed-payload"), test))]
 pub fn constant_time_eq_hex(a: &str, b: &str) -> bool {
     let ab = a.trim().as_bytes();
     let bb = b.trim().as_bytes();
@@ -283,16 +283,18 @@ mod win_impl {
     use std::ptr;
     use windows::core::{PCWSTR, PWSTR};
     use windows::Win32::Foundation::{
-        CloseHandle, LocalFree, ERROR_CANCELLED, ERROR_MORE_DATA, HANDLE, HLOCAL, MAX_PATH,
+        CloseHandle, ERROR_CANCELLED, ERROR_MORE_DATA, HANDLE, MAX_PATH,
     };
+    #[cfg(feature = "embed-payload")]
+    use windows::Win32::Foundation::{LocalFree, HLOCAL};
+    #[cfg(feature = "embed-payload")]
     use windows::Win32::Security::Authorization::ConvertStringSecurityDescriptorToSecurityDescriptorW;
-    use windows::Win32::Security::{
-        GetTokenInformation, TokenElevation, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES,
-        TOKEN_ELEVATION, TOKEN_QUERY,
-    };
-    use windows::Win32::Storage::FileSystem::{
-        CreateDirectoryW, FILE_FLAG_OPEN_REPARSE_POINT,
-    };
+    use windows::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
+    #[cfg(feature = "embed-payload")]
+    use windows::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
+    #[cfg(feature = "embed-payload")]
+    use windows::Win32::Storage::FileSystem::CreateDirectoryW;
+    use windows::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
     use windows::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
         TH32CS_SNAPPROCESS,
@@ -333,6 +335,7 @@ mod win_impl {
         PathBuf::from(format!(r"{}\System32", root.trim_end_matches(['\\', '/'])))
     }
 
+    #[cfg(feature = "embed-payload")]
     fn is_reparse_point(path: &Path) -> bool {
         match fs::symlink_metadata(path) {
             Ok(meta) => meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0,
@@ -422,8 +425,10 @@ mod win_impl {
         }
         let used = (buf_len as usize).min(buf.len());
         let units: Vec<u16> = buf[..used]
-            .chunks_exact(2)
-            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&c| u16::from_le_bytes(c))
             .collect();
         let end = units.iter().position(|&u| u == 0).unwrap_or(units.len());
         let val = String::from_utf16_lossy(&units[..end]).trim().to_string();
