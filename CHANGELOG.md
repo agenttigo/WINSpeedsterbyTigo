@@ -2,7 +2,7 @@
 
 All notable changes to WINSpeedster by Tigo are listed here, grouped consistently by what changed compared to the previous release.
 
-## [0.6.0] - 2027-01-01
+## [1.0.0] - 2027-01-01
 
 ### New Features
 
@@ -33,6 +33,7 @@ All notable changes to WINSpeedster by Tigo are listed here, grouped consistentl
 - Hardened uninstall detection to verify `DisplayName` (and `Publisher` when present), prefer `HKLM` over `HKCU`, require an explicit `InstallLocation`, reject `Temp`/`Downloads` directories, hold an open `FILE_SHARE_READ` handle on `uninstall.exe`, and display the resolved `uninstall.exe` path in the confirmation modal.
 - Added a backend `AtomicBool` concurrency guard in `ws-installer`, rejected silent downgrades unless `--allow-downgrade` is passed, used non-panicking `args_os()` parsing with distinct exit codes, tightened `nav-guard` (`about:blank` and no port on `tauri.localhost`), and dropped `blob:` from installer CSP `img-src`.
 - Hardened the CI wrapper build step to remove stale `ws-installer.exe`, assert payload bounds (`<= 150 MB`), check `$LASTEXITCODE`, and verify `sha256sum -c SHA256SUMS.txt` before uploading release assets.
+- Enforced GitHub Build Provenance Attestations (`actions/attest-build-provenance@v4`) on public releases by removing `continue-on-error`.
 
 ## [0.5.0] - 2026-12-31
 

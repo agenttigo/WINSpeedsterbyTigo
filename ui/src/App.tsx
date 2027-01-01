@@ -236,7 +236,7 @@ function AppShell() {
         theme={settings.theme}
         onToggleTheme={handleToggleTheme}
         isMockMode={overview?.isMockMode ?? false}
-        appVersion={overview?.appVersion ?? "0.6.0"}
+        appVersion={overview?.appVersion ?? "1.0.0"}
         overviewLoaded={overviewLoaded}
         hasUpdate={Boolean(updateInfo?.updateAvailable)}
         latestVersion={updateInfo?.latestVersion}
@@ -349,7 +349,7 @@ function AppShell() {
           <div className={paneClass("settings")}>
             <SettingsView
               settings={settings}
-              appVersion={overview?.appVersion ?? "0.6.0"}
+              appVersion={overview?.appVersion ?? "1.0.0"}
               isPortable={overview?.isPortable ?? false}
               updateInfo={updateInfo}
               onUpdateInfoChange={setUpdateInfo}
