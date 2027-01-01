@@ -265,6 +265,7 @@ mod win_impl {
     use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
     const FILE_SHARE_READ: u32 = 0x0000_0001;
+    const FILE_SHARE_DELETE: u32 = 0x0000_0004;
     const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
     const WAIT_TIMEOUT_MS: u32 = 300_000;
     const WAIT_OBJECT_0: u32 = 0;
@@ -743,13 +744,38 @@ mod win_impl {
     }
 
     #[cfg(feature = "embed-payload")]
+    fn open_staged_readonly(path: &Path) -> std::io::Result<std::fs::File> {
+        let mut last_err = None;
+        for attempt in 0..3u32 {
+            match OpenOptions::new()
+                .read(true)
+                .share_mode(FILE_SHARE_READ)
+                .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0)
+                .open(path)
+            {
+                Ok(f) => return Ok(f),
+                Err(e) => {
+                    let transient = matches!(e.raw_os_error(), Some(32) | Some(33));
+                    last_err = Some(e);
+                    if transient && attempt < 2 {
+                        std::thread::sleep(std::time::Duration::from_millis(150));
+                        continue;
+                    }
+                    break;
+                }
+            }
+        }
+        Err(last_err.unwrap_or_else(|| std::io::Error::other("Failed to reopen staged payload.")))
+    }
+
+    #[cfg(feature = "embed-payload")]
     pub fn run_embedded_payload<F: FnMut(InstallerProgressEvent)>(
         action: InstallerAction,
         silent_mode: bool,
         mut on_progress: F,
     ) -> InstallerRunResult {
         use sha2::{Digest, Sha256};
-        use std::io::{Read, Seek, SeekFrom, Write};
+        use std::io::{Read, Write};
 
         if EMBEDDED_PAYLOAD.is_empty() || EMBEDDED_PAYLOAD.len() > MAX_PAYLOAD_BYTES {
             return InstallerRunResult {
@@ -795,11 +821,11 @@ mod win_impl {
         };
         let exe_path = temp_dir.join("winspeedster-setup-payload.exe");
 
-        let mut file = match OpenOptions::new()
+        // Write exclusively, flush, and close the write handle before CreateProcessW/SEC_IMAGE mapping.
+        let mut write_file = match OpenOptions::new()
             .create_new(true)
-            .read(true)
             .write(true)
-            .share_mode(FILE_SHARE_READ)
+            .share_mode(0)
             .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0)
             .open(&exe_path)
         {
@@ -817,12 +843,12 @@ mod win_impl {
             }
         };
 
-        if file
+        if write_file
             .write_all(EMBEDDED_PAYLOAD)
-            .and_then(|_| file.flush())
+            .and_then(|_| write_file.flush())
             .is_err()
         {
-            drop(file);
+            drop(write_file);
             let _ = fs::remove_dir_all(&temp_dir);
             return InstallerRunResult {
                 success: false,
@@ -833,6 +859,7 @@ mod win_impl {
                 message_en: "Failed to write the staged payload file.".to_string(),
             };
         }
+        drop(write_file);
 
         on_progress(InstallerProgressEvent {
             stage: "verify".to_string(),
@@ -841,27 +868,30 @@ mod win_impl {
             percent: 45,
         });
 
-        // Re-hash from the locked handle to prevent TOCTOU tampering before launch.
-        if file.seek(SeekFrom::Start(0)).is_err() {
-            drop(file);
-            let _ = fs::remove_dir_all(&temp_dir);
-            return InstallerRunResult {
-                success: false,
-                exit_code: 3,
-                action,
-                cancelled: false,
-                message_hu: "Fájlpozicionálási hiba az integritás-ellenőrzésnél.".to_string(),
-                message_en: "Failed to rewind staged payload for verification.".to_string(),
-            };
-        }
+        // Reopen read-only with FILE_SHARE_READ so concurrent writes/deletes stay blocked without ERROR_SHARING_VIOLATION.
+        let mut read_lock = match open_staged_readonly(&exe_path) {
+            Ok(f) => f,
+            Err(_) => {
+                let _ = fs::remove_dir_all(&temp_dir);
+                return InstallerRunResult {
+                    success: false,
+                    exit_code: 3,
+                    action,
+                    cancelled: false,
+                    message_hu: "Nem sikerült olvasásra megnyitni a kicsomagolt telepítőt.".to_string(),
+                    message_en: "Failed to reopen the staged payload read-only.".to_string(),
+                };
+            }
+        };
+
         let mut hasher = Sha256::new();
         let mut buf = [0u8; 64 * 1024];
         loop {
-            match file.read(&mut buf) {
+            match read_lock.read(&mut buf) {
                 Ok(0) => break,
                 Ok(n) => hasher.update(&buf[..n]),
                 Err(_) => {
-                    drop(file);
+                    drop(read_lock);
                     let _ = fs::remove_dir_all(&temp_dir);
                     return InstallerRunResult {
                         success: false,
@@ -876,7 +906,7 @@ mod win_impl {
         }
         let actual_sha = format!("{:x}", hasher.finalize());
         if !constant_time_eq_hex(&actual_sha, expected_sha) {
-            drop(file);
+            drop(read_lock);
             let _ = fs::remove_dir_all(&temp_dir);
             return InstallerRunResult {
                 success: false,
@@ -895,10 +925,10 @@ mod win_impl {
             percent: 72,
         });
 
-        // Keep `file` open with FILE_SHARE_READ so other processes cannot overwrite/delete it.
+        // Keep `read_lock` open (read-only + FILE_SHARE_READ) so other processes cannot overwrite/delete it.
         let run_res = run_elevated_exe(&exe_path, "/S", silent_mode, false);
         let timed_out = matches!(run_res, ExecOutcome::TimedOut);
-        drop(file);
+        drop(read_lock);
         if !timed_out {
             let _ = fs::remove_file(&exe_path);
             let _ = fs::remove_dir_all(&temp_dir);
@@ -1011,10 +1041,10 @@ mod win_impl {
             };
         }
 
-        // Keep an open FILE_SHARE_READ handle across ShellExecuteExW to prevent TOCTOU swap.
+        // Keep a read-only handle allowing read+delete so NSIS can self-delete uninstall.exe while blocking writes.
         let lock_handle = match OpenOptions::new()
             .read(true)
-            .share_mode(FILE_SHARE_READ)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE)
             .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0)
             .open(&path)
         {

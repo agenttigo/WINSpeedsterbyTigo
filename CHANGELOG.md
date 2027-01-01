@@ -2,6 +2,14 @@
 
 All notable changes to WINSpeedster by Tigo are listed here, grouped consistently by what changed compared to the previous release.
 
+## [1.0.1] - 2027-01-01
+
+### Fixes
+
+- Fixed a Windows file-locking bug (`ERROR_SHARING_VIOLATION`, "file is in use by another process") in both `ws-installer` and the in-app updater by closing the staging write handle before reopening the executable read-only for SHA-256 verification and launch.
+- Updated `ws-installer` uninstall locking to include `FILE_SHARE_DELETE` so NSIS can cleanly remove `uninstall.exe` while concurrent writes remain blocked.
+- Added short retries (3 attempts, 150 ms apart) when reopening staged executables read-only to tolerate transient antivirus scans on Windows.
+
 ## [1.0.0] - 2027-01-01
 
 ### New Features

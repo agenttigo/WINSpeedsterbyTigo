@@ -1,6 +1,6 @@
 use sha2::{Digest, Sha256};
 use std::fs::{self, OpenOptions};
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::time::Duration;
 use ws_types::{AppUpdateInfo, DownloadedUpdateInfo};
@@ -314,15 +314,15 @@ pub fn download_and_verify_update(
         .map_err(|e| format!("Failed to create isolated update directory: {e}"))?;
 
     let final_path = update_dir.join(&installer_name);
-    let mut opts = OpenOptions::new();
-    opts.read(true).write(true).create_new(true);
+    let mut write_opts = OpenOptions::new();
+    write_opts.write(true).create_new(true);
     #[cfg(windows)]
     {
         use std::os::windows::fs::OpenOptionsExt;
-        // Deny write and delete sharing while downloading, verifying, and spawning.
-        opts.share_mode(1); // FILE_SHARE_READ
+        // Exclusive write handle while streaming; closed before reopening read-only for launch.
+        write_opts.share_mode(0);
     }
-    let mut file = opts.open(&final_path).map_err(|e| {
+    let mut write_file = write_opts.open(&final_path).map_err(|e| {
         let _ = fs::remove_dir_all(&update_dir);
         format!("Failed to create staging installer file: {e}")
     })?;
@@ -335,6 +335,7 @@ pub fn download_and_verify_update(
         let dl_start = std::time::Instant::now();
         loop {
             if dl_start.elapsed().as_secs() > MAX_DOWNLOAD_SECS {
+                drop(write_file);
                 return Err("Update download exceeded the maximum allowed duration.".to_string());
             }
             let n = reader
@@ -347,18 +348,57 @@ pub fn download_and_verify_update(
             if total_written > MAX_INSTALLER_BYTES {
                 return Err("Downloaded installer exceeds maximum allowed size.".to_string());
             }
-            file.write_all(&buf[..n])
+            write_file
+                .write_all(&buf[..n])
                 .map_err(|e| format!("Failed to write update file: {e}"))?;
         }
-        file.flush()
+        write_file
+            .flush()
             .map_err(|e| format!("Failed to flush update file: {e}"))?;
+        // Release the write handle before hashing and launching so CreateProcessW avoids ERROR_SHARING_VIOLATION.
+        drop(write_file);
 
-        // Rewind and compute SHA-256 directly from the write-locked file handle
-        file.seek(SeekFrom::Start(0))
-            .map_err(|e| format!("Failed to rewind update file: {e}"))?;
+        let mut read_file = {
+            let mut last_err = None;
+            let mut opened = None;
+            for attempt in 0..3u32 {
+                let mut read_opts = OpenOptions::new();
+                read_opts.read(true);
+                #[cfg(windows)]
+                {
+                    use std::os::windows::fs::OpenOptionsExt;
+                    // Allow read/execute mapping while blocking concurrent writes and deletes.
+                    read_opts.share_mode(1); // FILE_SHARE_READ
+                }
+                match read_opts.open(&final_path) {
+                    Ok(f) => {
+                        opened = Some(f);
+                        break;
+                    }
+                    Err(e) => {
+                        let transient = matches!(e.raw_os_error(), Some(32) | Some(33));
+                        last_err = Some(e);
+                        if transient && attempt < 2 {
+                            std::thread::sleep(std::time::Duration::from_millis(150));
+                            continue;
+                        }
+                        break;
+                    }
+                }
+            }
+            opened.ok_or_else(|| {
+                format!(
+                    "Failed to reopen update file read-only: {}",
+                    last_err
+                        .map(|e| e.to_string())
+                        .unwrap_or_else(|| "unknown error".to_string())
+                )
+            })?
+        };
+
         let mut hasher = Sha256::new();
         loop {
-            let n = file
+            let n = read_file
                 .read(&mut buf)
                 .map_err(|e| format!("Failed to verify update file: {e}"))?;
             if n == 0 {
@@ -373,6 +413,7 @@ pub fn download_and_verify_update(
             computed.push_str(&format!("{b:02x}"));
         }
         if computed != expected_hash {
+            drop(read_file);
             return Err("SHA-256 verification failed. Downloaded file was deleted.".to_string());
         }
 
@@ -391,6 +432,7 @@ pub fn download_and_verify_update(
             let _ = launch;
             false
         };
+        drop(read_file);
 
         Ok(DownloadedUpdateInfo {
             version: clean_ver.to_string(),
@@ -401,7 +443,6 @@ pub fn download_and_verify_update(
         })
     })();
 
-    drop(file);
     if result.is_err() {
         let _ = fs::remove_dir_all(&update_dir);
     }
@@ -467,5 +508,35 @@ mod tests {
             Some("b".repeat(64))
         );
         assert_eq!(parse_sha256_manifest(&manifest, "other.exe"), None);
+    }
+
+    #[test]
+    fn write_close_reopen_readonly_sha256_sequence() {
+        let dir = std::env::temp_dir().join(format!("ws_upd_stage_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("payload.bin");
+        let data = b"winspeedster-test-payload";
+
+        let mut writer = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .unwrap();
+        writer.write_all(data).unwrap();
+        writer.flush().unwrap();
+        drop(writer);
+
+        let mut reader = OpenOptions::new().read(true).open(&path).unwrap();
+        let mut out = Vec::new();
+        reader.read_to_end(&mut out).unwrap();
+        assert_eq!(out.as_slice(), data);
+
+        let mut hasher = Sha256::new();
+        hasher.update(&out);
+        let hex = format!("{:x}", hasher.finalize());
+        assert_eq!(hex.len(), 64);
+        drop(reader);
+        let _ = fs::remove_dir_all(&dir);
     }
 }
