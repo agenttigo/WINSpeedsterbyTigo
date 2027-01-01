@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Sidebar } from "./components/Sidebar";
+import { InlineBanner } from "./components/ui/InlineBanner";
 import { ToastProvider, useToast } from "./components/ui/ToastProvider";
 import { api } from "./lib/api";
 import { getDict } from "./lib/i18n";
@@ -15,6 +16,7 @@ import type {
   SmartScanSummary,
   SystemOverview,
 } from "./lib/types";
+import { AppsView } from "./views/AppsView";
 import { CleanerView } from "./views/CleanerView";
 import { DashboardView } from "./views/DashboardView";
 import { DriversView } from "./views/DriversView";
@@ -30,12 +32,30 @@ const TAB_ORDER: NavTab[] = [
   "cleaner",
   "storage",
   "optimizer",
+  "apps",
   "drivers",
   "security",
   "repair",
   "rollback",
-  "settings",
 ];
+const APP_VERSION_FALLBACK = "1.1.0";
+const DISMISSED_UPDATE_KEY = "ws.dismissedUpdateVersion";
+
+function readDismissedUpdateVersion(): string | null {
+  try {
+    return window.localStorage.getItem(DISMISSED_UPDATE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function writeDismissedUpdateVersion(version: string) {
+  try {
+    window.localStorage.setItem(DISMISSED_UPDATE_KEY, version);
+  } catch {
+    // Ignore storage quota/privacy restrictions
+  }
+}
 
 function AppShell() {
   const [activeTab, setActiveTab] = useState<NavTab>("dashboard");
@@ -51,6 +71,10 @@ function AppShell() {
     autoCheckUpdates: true,
   });
   const [updateInfo, setUpdateInfo] = useState<AppUpdateInfo | null>(null);
+  const [dismissedUpdateVer, setDismissedUpdateVer] = useState<string | null>(
+    readDismissedUpdateVersion
+  );
+  const [focusUpdateSeq, setFocusUpdateSeq] = useState(0);
   const autoCheckedRef = useRef(false);
   const settingsRef = useRef<AppSettings>(settings);
   settingsRef.current = settings;
@@ -83,14 +107,38 @@ function AppShell() {
     });
   }, []);
 
-  // Keyboard shortcuts: Ctrl/Cmd + 1..8 switches modules
+  const openUpdateSection = useCallback(() => {
+    navigate("settings");
+    setFocusUpdateSeq((n) => n + 1);
+  }, [navigate]);
+
+  // Keyboard shortcuts: Ctrl/Cmd + 1..9 switches main modules, Ctrl/Cmd + , opens Settings.
+  // Never intercept Ctrl+0 (zoom reset), open dialogs, or active text inputs.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
-      const digit = Number(e.key);
-      if (digit >= 1 && digit <= TAB_ORDER.length) {
+      if (document.querySelector('[role="dialog"]')) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.key === ",") {
         e.preventDefault();
-        navigate(TAB_ORDER[digit - 1]);
+        navigate("settings");
+        return;
+      }
+      if (/^[1-9]$/.test(e.key)) {
+        const idx = Number(e.key) - 1;
+        if (idx >= 0 && idx < TAB_ORDER.length) {
+          e.preventDefault();
+          navigate(TAB_ORDER[idx]);
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -236,10 +284,11 @@ function AppShell() {
         theme={settings.theme}
         onToggleTheme={handleToggleTheme}
         isMockMode={overview?.isMockMode ?? false}
-        appVersion={overview?.appVersion ?? "1.0.3"}
+        appVersion={overview?.appVersion ?? APP_VERSION_FALLBACK}
         overviewLoaded={overviewLoaded}
         hasUpdate={Boolean(updateInfo?.updateAvailable)}
         latestVersion={updateInfo?.latestVersion}
+        onOpenUpdate={openUpdateSection}
         dict={dict}
       />
 
@@ -248,6 +297,35 @@ function AppShell() {
         tabIndex={-1}
         className="h-full min-w-0 flex-1 overflow-y-auto px-2 py-2 pr-3 focus:outline-none"
       >
+        {updateInfo?.updateAvailable &&
+          dismissedUpdateVer !== updateInfo.latestVersion &&
+          activeTab !== "settings" && (
+            <div className="mx-auto mb-4 max-w-[1080px]">
+              <InlineBanner
+                tone="info"
+                title={dict.updBannerTitle(updateInfo.latestVersion)}
+                body={dict.updBannerBody(
+                  updateInfo.currentVersion ||
+                    overview?.appVersion ||
+                    APP_VERSION_FALLBACK
+                )}
+                action={
+                  <button
+                    type="button"
+                    onClick={openUpdateSection}
+                    className="btn-dark px-3.5 py-1.5 text-[12.5px] font-semibold"
+                  >
+                    {dict.updBannerBtn}
+                  </button>
+                }
+                onDismiss={() => {
+                  writeDismissedUpdateVersion(updateInfo.latestVersion);
+                  setDismissedUpdateVer(updateInfo.latestVersion);
+                }}
+                dismissLabel={dict.close}
+              />
+            </div>
+          )}
         <div className={paneClass("dashboard")}>
           <DashboardView
             overview={overview}
@@ -288,9 +366,19 @@ function AppShell() {
           <div className={paneClass("optimizer")}>
             <OptimizerView
               isElevated={canRunAdmin}
-              isDirectElevated={overview?.isElevated ?? false}
               onChanged={refreshRollback}
               lang={settings.language}
+              dict={dict}
+            />
+          </div>
+        )}
+
+        {visitedTabs.has("apps") && (
+          <div className={paneClass("apps")}>
+            <AppsView
+              isElevated={canRunAdmin}
+              isDirectElevated={overview?.isElevated ?? false}
+              onChanged={refreshRollback}
               dict={dict}
             />
           </div>
@@ -349,10 +437,11 @@ function AppShell() {
           <div className={paneClass("settings")}>
             <SettingsView
               settings={settings}
-              appVersion={overview?.appVersion ?? "1.0.3"}
+              appVersion={overview?.appVersion ?? APP_VERSION_FALLBACK}
               isPortable={overview?.isPortable ?? false}
               updateInfo={updateInfo}
               onUpdateInfoChange={setUpdateInfo}
+              focusUpdateSeq={focusUpdateSeq}
               onSave={handleSaveSettings}
               onRefreshSettings={refreshSettings}
               lang={settings.language}

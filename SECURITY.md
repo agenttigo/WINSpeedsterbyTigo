@@ -4,12 +4,13 @@
 
 | Version | Supported |
 | --- | --- |
-| 1.0.x | Yes |
-| 0.5.x | Upgrade to 1.0.x |
-| 0.4.x | Upgrade to 1.0.x |
-| 0.3.x | Upgrade to 1.0.x |
-| 0.2.x | Upgrade to 1.0.x |
-| 0.1.x | Upgrade to 1.0.x |
+| 1.1.x | Yes |
+| 1.0.x | Upgrade to 1.1.x |
+| 0.5.x | Upgrade to 1.1.x |
+| 0.4.x | Upgrade to 1.1.x |
+| 0.3.x | Upgrade to 1.1.x |
+| 0.2.x | Upgrade to 1.1.x |
+| 0.1.x | Upgrade to 1.1.x |
 
 ## Reporting a Vulnerability
 
@@ -29,7 +30,7 @@ Include reproduction steps, the affected version, and whether the issue requires
 - **IPC Validation:** Privileged Tauri commands validate batch sizes, path syntax, symlinks, service names, AppX identifiers, winget IDs, registry program IDs, and driver backup IDs before executing system operations. PowerShell commands pass dynamic values through environment variables (`$env:WS_*`) instead of script string interpolation.
 - **Protected Paths, Leftover Removal & Undo Safety:** File deletion, duplicate cleanup, leftover cleanup, and quarantine reject symlinks, ancestor junctions (`has_reparse_ancestor_from`), UNC/device paths, parent-directory traversal, Win32 trailing dots/spaces, and protected paths (`Windows` except `Windows\Temp\` and `Windows\SoftwareDistribution\Download\`, `Program Files`, `%PROGRAMDATA%\WINSpeedster\`, `Microsoft\Crypto`, `Package Cache`, DPAPI `Protect`/`Credentials`, and POSIX system roots). Admin leftover deletion in `ws-helper` is strictly confined to `%PROGRAMDATA%`, while user-scoped leftovers run unprivileged. Service undo operations only allow services in the allowlisted safe catalog.
 - **Deep Uninstaller Safety:** Registry `UninstallString` / `QuietUninstallString` values are read directly from the registry by the backend (never accepted from the WebView), executed without a shell interpreter (`cmd.exe` / `powershell.exe`), checked against an expanded LOLBin blocklist after canonicalization (blocking 8.3 short-name bypasses), pinned to the executable's directory, blocked from UNC/relative/Temp/Downloads paths on HKLM entries, and launched with detached `Stdio::null()` handles.
-- **In-App Updater Security:** Release checks query `api.github.com` over HTTPS with redirects disabled and strict per-hop allowlisting (`github.com/agenttigo/WINSpeedsterbyTigo/releases/`, `objects.githubusercontent.com`, `release-assets.githubusercontent.com`), blocking dot-segments, encoded slashes, custom ports, and userinfo. Downloads reject non-newer versions, drafts, prereleases, and tag mismatches, stage inside a unique per-download folder with `create_new(true)` and Windows `FILE_SHARE_READ` write/delete locking, enforce a 150 MB size cap and 180-second deadline, and verify `SHA256SUMS.txt` directly from the locked file handle before launching.
+- **Updater Security (`v1.1.0`):** Release checks query `api.github.com` over HTTPS with redirects disabled and strict allowlisting on every hop (`github.com/agenttigo/WINSpeedsterbyTigo/releases/`, `objects.githubusercontent.com`, `release-assets.githubusercontent.com`), enforcing ASCII URLs, blocking dot segments, `%25` double encoding, encoded separators in the path segment, custom ports, and userinfo while allowing signed SAS MIME query strings. Downloads trim redirected URLs, reject non-newer versions, drafts, prereleases, and tag mismatches, stage inside a UUIDv4 directory under `ProjectDirs::cache_dir()` with ancestor reparse checks, `create_new(true)`, and `FILE_FLAG_OPEN_REPARSE_POINT`, close the write handle before reopening read-only (`FILE_SHARE_READ`) for constant-time `SHA256SUMS.txt` verification (BOM-safe, exact filename match, rejecting conflicting duplicates), enforce a 150 MB size cap and 180-second deadline, and pin Windows `current_dir` to `System32`. Known limit: runtime updates verify SHA-256 against the same GitHub release origin; detached Ed25519 or Windows Authenticode signature verification is not yet configured.
 - **Secret Storage:** Optional VirusTotal API keys are write-only from the UI, never returned by `get_settings`, and never stored in `settings.json`. Windows builds encrypt them with DPAPI (`CryptProtectData`); non-Windows development builds store them in a separate `0600` file inside a `0700` directory.
 - **Quarantine Integrity:** Quarantine streams files in 64 KB chunks with a 256 MB size cap. Restoring verifies SHA-256 against the quarantine index, re-checks protected paths, and opens the destination with `create_new` so existing files and symlinks are never overwritten.
 - **Cloud Hash Lookups:** Requests enforce HTTPS with redirects disabled and a 2 MB JSON response limit. Only SHA-256 hashes are transmitted; files are never uploaded automatically.

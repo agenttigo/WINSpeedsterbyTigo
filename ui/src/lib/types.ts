@@ -9,6 +9,7 @@ export type NavTab =
   | "repair"
   | "settings"
   | "optimizer"
+  | "apps"
   | "drivers"
   | "security";
 

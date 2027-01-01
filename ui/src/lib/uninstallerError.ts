@@ -1,15 +1,15 @@
 import type { Dict } from "./i18n";
 
-const UNINST_STATUS_RE = /(?:Uninstaller|msiexec) exited with status (-?\d+)/i;
+const UNINST_STATUS_RE = /^(?:Uninstaller|msiexec) exited with status (-?\d+)\.?$/i;
 
 export function formatUninstallerError(raw: unknown, dict: Dict): string {
-  const message = String(raw);
+  const message = String(raw).trim();
   const match = message.match(UNINST_STATUS_RE);
   if (!match) {
     return message;
   }
   const code = Number(match[1]);
-  if (!Number.isFinite(code)) {
+  if (!Number.isSafeInteger(code)) {
     return message;
   }
 

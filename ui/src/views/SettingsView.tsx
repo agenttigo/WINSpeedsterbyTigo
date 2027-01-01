@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import {
   ArrowSquareOut,
   ArrowsClockwise,
@@ -34,6 +34,7 @@ interface SettingsViewProps {
   isPortable?: boolean;
   updateInfo?: AppUpdateInfo | null;
   onUpdateInfoChange?: (info: AppUpdateInfo | null) => void;
+  focusUpdateSeq?: number;
   onSave: (next: AppSettings) => Promise<void>;
   onRefreshSettings: () => Promise<void>;
   lang: Lang;
@@ -46,6 +47,7 @@ export function SettingsView({
   isPortable = false,
   updateInfo: controlledUpdateInfo,
   onUpdateInfoChange,
+  focusUpdateSeq = 0,
   onSave,
   onRefreshSettings,
   lang,
@@ -65,7 +67,23 @@ export function SettingsView({
   const vtTitleId = useId();
   const vtDescId = useId();
   const autoUpdDescId = useId();
+  const updTitleId = useId();
+  const updateSectionRef = useRef<HTMLElement>(null);
   const { pushToast } = useToast();
+
+  useEffect(() => {
+    if (focusUpdateSeq <= 0) return;
+    const el = updateSectionRef.current;
+    if (!el) return;
+    if (typeof el.scrollIntoView === "function") {
+      const reduced =
+        typeof window !== "undefined" &&
+        typeof window.matchMedia === "function" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      el.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "start" });
+    }
+    el.focus({ preventScroll: true });
+  }, [focusUpdateSeq]);
 
   const updateInfo =
     controlledUpdateInfo !== undefined ? controlledUpdateInfo : localUpdateInfo;
@@ -420,10 +438,19 @@ export function SettingsView({
       </section>
 
       {/* App Updates (GitHub Releases + SHA-256 Verification) */}
-      <section className="glass-panel space-y-4 rounded-[var(--ws-radius-card)] p-6">
+      <section
+        id="ws-app-update-section"
+        ref={updateSectionRef}
+        tabIndex={-1}
+        aria-labelledby={updTitleId}
+        className="glass-panel scroll-mt-4 space-y-4 rounded-[var(--ws-radius-card)] p-6 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ws-red)]"
+      >
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <h2 className="text-[14.5px] font-semibold text-[var(--ws-ink)]">
+            <h2
+              id={updTitleId}
+              className="text-[14.5px] font-semibold text-[var(--ws-ink)]"
+            >
               {dict.updTitle}
             </h2>
             <p className="mt-0.5 text-[12.5px] text-[var(--ws-ink-muted)]">

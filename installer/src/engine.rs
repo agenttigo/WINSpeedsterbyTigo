@@ -1203,10 +1203,13 @@ mod win_impl {
             candidates.push(dir);
         }
         candidates.push(PathBuf::from(default_install_dir()));
-        if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
-            let base = local_app_data.trim_end_matches(['\\', '/']);
-            if !base.is_empty() {
-                candidates.push(PathBuf::from(format!(r"{base}\WINSpeedster")));
+        // Never fall back to user-writable %LOCALAPPDATA% when running elevated (CWE-427/CWE-250).
+        if !is_current_process_elevated() {
+            if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
+                let base = local_app_data.trim_end_matches(['\\', '/']);
+                if !base.is_empty() {
+                    candidates.push(PathBuf::from(format!(r"{base}\WINSpeedster")));
+                }
             }
         }
 

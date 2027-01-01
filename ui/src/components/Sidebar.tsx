@@ -1,4 +1,6 @@
 import {
+  AppWindow,
+  ArrowCircleUp,
   Broom,
   ClockCounterClockwise,
   Cpu,
@@ -29,6 +31,7 @@ interface SidebarProps {
   overviewLoaded: boolean;
   hasUpdate?: boolean;
   latestVersion?: string;
+  onOpenUpdate?: () => void;
   dict: Dict;
 }
 
@@ -44,18 +47,20 @@ export function Sidebar({
   overviewLoaded,
   hasUpdate = false,
   latestVersion,
+  onOpenUpdate,
   dict,
 }: SidebarProps) {
-  const maintainItems: { id: NavTab; label: string; icon: typeof SquaresFour }[] = [
+  const maintainItems: { id: NavTab; label: string; title?: string; icon: typeof SquaresFour }[] = [
     { id: "dashboard", label: dict.navDashboard, icon: SquaresFour },
     { id: "cleaner", label: dict.navCleaner, icon: Broom },
     { id: "storage", label: dict.navStorage, icon: HardDrive },
     { id: "optimizer", label: dict.navOptimizer, icon: Gauge },
+    { id: "apps", label: dict.navApps, title: dict.appsTitle, icon: AppWindow },
     { id: "drivers", label: dict.navDrivers, icon: Cpu },
     { id: "security", label: dict.navSecurity, icon: ShieldCheck },
   ];
 
-  const systemItems: { id: NavTab; label: string; icon: typeof GearSix }[] = [
+  const systemItems: { id: NavTab; label: string; title?: string; icon: typeof GearSix }[] = [
     { id: "repair", label: dict.navRepair, icon: FirstAidKit },
     { id: "rollback", label: dict.navRollback, icon: ClockCounterClockwise },
     { id: "settings", label: dict.navSettings, icon: GearSix },
@@ -63,14 +68,14 @@ export function Sidebar({
 
   const renderGroup = (
     heading: string,
-    items: { id: NavTab; label: string; icon: typeof SquaresFour }[]
+    items: { id: NavTab; label: string; title?: string; icon: typeof SquaresFour }[]
   ) => (
     <div>
       <div className="mb-1.5 hidden px-2.5 text-[11px] font-medium text-[var(--ws-ink-muted)] lg:block">
         {heading}
       </div>
       <ul className="space-y-1">
-        {items.map(({ id, label, icon: Icon }) => {
+        {items.map(({ id, label, title, icon: Icon }) => {
           const active = activeTab === id;
           const showUpdateBadge = id === "settings" && hasUpdate;
           const accessibleLabel = showUpdateBadge
@@ -80,10 +85,12 @@ export function Sidebar({
             <li key={id}>
               <button
                 type="button"
-                onClick={() => onSelect(id)}
+                onClick={() =>
+                  showUpdateBadge && onOpenUpdate ? onOpenUpdate() : onSelect(id)
+                }
                 aria-current={active ? "page" : undefined}
                 aria-label={accessibleLabel}
-                title={accessibleLabel}
+                title={title ?? accessibleLabel}
                 className={`relative flex w-full items-center justify-center gap-2.5 rounded-[12px] px-2.5 py-2 text-[13.5px] font-medium transition-all duration-150 lg:justify-start lg:px-3 ${
                   active
                     ? "border border-[var(--ws-active-border)] bg-[var(--ws-active-bg)] text-[var(--ws-active-ink)] shadow-sm"
@@ -104,18 +111,10 @@ export function Sidebar({
                 />
                 <span className="hidden flex-1 truncate text-left lg:inline">{label}</span>
                 {showUpdateBadge && (
-                  <>
-                    <span
-                      aria-hidden="true"
-                      className="hidden shrink-0 rounded-full bg-[var(--ws-red-soft)] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[var(--ws-red-text)] lg:inline-flex"
-                    >
-                      {latestVersion ? `v${latestVersion}` : "!"}
-                    </span>
-                    <span
-                      aria-hidden="true"
-                      className="absolute right-2 top-2 h-2 w-2 rounded-full bg-[var(--ws-red)] ring-2 ring-[var(--ws-chrome-bg)] dark:bg-[var(--ws-red-text)] lg:hidden"
-                    />
-                  </>
+                  <span
+                    aria-hidden="true"
+                    className="absolute right-2 top-2 h-2 w-2 rounded-full bg-[var(--ws-red)] ring-2 ring-[var(--ws-chrome-bg)] dark:bg-[var(--ws-red-text)] lg:hidden"
+                  />
                 )}
               </button>
             </li>
@@ -154,12 +153,43 @@ export function Sidebar({
 
       {/* Navigation */}
       <nav
-        aria-label={dict.navMaintain}
+        aria-label={dict.navPrimaryLabel}
         className="flex flex-1 flex-col gap-5 overflow-y-auto pr-0.5"
       >
         {renderGroup(dict.navMaintain, maintainItems)}
         {renderGroup(dict.navSystem, systemItems)}
       </nav>
+
+      {/* Dedicated Update Callout */}
+      {hasUpdate && (
+        <button
+          type="button"
+          onClick={() => (onOpenUpdate ? onOpenUpdate() : onSelect("settings"))}
+          aria-label={`${dict.updSidebarTitle}${latestVersion ? ` v${latestVersion}` : ""}: ${dict.updSidebarCta}`}
+          title={`${dict.updSidebarTitle}${latestVersion ? ` v${latestVersion}` : ""}`}
+          className="mt-3 flex w-full items-center justify-center gap-2.5 rounded-[14px] border border-[var(--ws-red-ring)] bg-[var(--ws-red-soft)] p-2.5 text-left transition hover:opacity-90 lg:justify-start lg:px-3"
+        >
+          <ArrowCircleUp
+            size={18}
+            weight="duotone"
+            aria-hidden="true"
+            className="shrink-0 text-[var(--ws-red-text)]"
+          />
+          <div className="hidden min-w-0 flex-1 leading-tight lg:block">
+            <div className="flex items-center justify-between gap-1 text-[11.5px] font-bold text-[var(--ws-red-text)]">
+              <span className="truncate">{dict.updSidebarTitle}</span>
+              {latestVersion && (
+                <span className="tabular-nums shrink-0 font-mono text-[10.5px]">
+                  v{latestVersion}
+                </span>
+              )}
+            </div>
+            <div className="mt-0.5 truncate text-[11px] font-medium text-[var(--ws-ink-secondary)]">
+              {dict.updSidebarCta}
+            </div>
+          </div>
+        </button>
+      )}
 
       {/* Footer controls */}
       <div className="mt-4 space-y-2 border-t border-[var(--ws-glass-border)] pt-3.5">

@@ -52,8 +52,10 @@ export function InstallerApp() {
   const [progress, setProgress] = useState<InstallerProgressEvent | null>(null);
   const [result, setResult] = useState<InstallerRunResult | null>(null);
   const [launchError, setLaunchError] = useState<string | null>(null);
+  const [launching, setLaunching] = useState(false);
 
   const inFlightRef = useRef(false);
+  const launchingRef = useRef(false);
   const runningHeadingRef = useRef<HTMLDivElement>(null);
   const resultHeadingRef = useRef<HTMLHeadingElement>(null);
   const licenseId = useId();
@@ -172,16 +174,26 @@ export function InstallerApp() {
 
     try {
       const res = await installerApi.runAction(action, vaultPrompt);
-      setResult(res);
-      setStage("done");
-
       if (res.success && action !== "uninstall" && launchAfter) {
         try {
           await installerApi.launchApp();
         } catch {
+          setResult(res);
           setLaunchError(dict.launchError);
+          setStage("done");
+          return;
         }
+        try {
+          await installerApi.close();
+        } catch {
+          // App already launched; do not report a misleading launch error if window close fails.
+          setResult(res);
+          setStage("done");
+        }
+        return;
       }
+      setResult(res);
+      setStage("done");
     } catch {
       setResult({
         success: false,
@@ -198,11 +210,25 @@ export function InstallerApp() {
   };
 
   const handleLaunchNow = async () => {
+    if (launchingRef.current) return;
+    launchingRef.current = true;
+    setLaunching(true);
     setLaunchError(null);
     try {
       await installerApi.launchApp();
     } catch {
       setLaunchError(dict.launchError);
+      launchingRef.current = false;
+      setLaunching(false);
+      return;
+    }
+    try {
+      await installerApi.close();
+    } catch {
+      // App launched successfully; keep user able to close manually if needed.
+    } finally {
+      launchingRef.current = false;
+      setLaunching(false);
     }
   };
 
@@ -653,6 +679,7 @@ export function InstallerApp() {
                 {result.success && result.action !== "uninstall" && (
                   <button
                     type="button"
+                    disabled={launching}
                     onClick={() => void handleLaunchNow()}
                     className="btn-red inline-flex items-center gap-1.5 px-4 py-2 text-[13px] font-semibold"
                   >

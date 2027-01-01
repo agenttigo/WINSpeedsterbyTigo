@@ -1,9 +1,9 @@
 import {
+  AppWindow,
   ArrowRight,
   ArrowsClockwise,
   Broom,
   CheckCircle,
-  ClockCounterClockwise,
   Cpu,
   Gauge,
   HardDrive,
@@ -54,9 +54,9 @@ export function DashboardView({
     { id: "cleaner", title: dict.navCleaner, sub: dict.qaCleanerSub, icon: Broom },
     { id: "storage", title: dict.navStorage, sub: dict.qaStorageSub, icon: HardDrive },
     { id: "optimizer", title: dict.navOptimizer, sub: dict.qaOptimizerSub, icon: Gauge },
+    { id: "apps", title: dict.navApps, sub: dict.qaAppsSub, icon: AppWindow },
     { id: "drivers", title: dict.navDrivers, sub: dict.qaDriversSub, icon: Cpu },
     { id: "security", title: dict.navSecurity, sub: dict.qaSecuritySub, icon: ShieldCheck },
-    { id: "rollback", title: dict.navRollback, sub: dict.qaRollbackSub, icon: ClockCounterClockwise },
   ];
 
   return (

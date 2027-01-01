@@ -2,6 +2,30 @@
 
 All notable changes to WINSpeedster by Tigo are listed here, grouped consistently by what changed compared to the previous release.
 
+## [1.1.0] - 2027-01-01
+
+### New Features
+
+- Moved Win32 Deep Uninstaller, leftover cleanup, and `winget` App Updater out of Optimizer into a dedicated **Uninstall & Update Apps** menu (`Programok eltávolítása és frissítése`, `AppsView.tsx`), slimming Optimizer to Startup, Tweaks & Services, and Debloater.
+- Added a clear update callout card in the sidebar (expanded and collapsed modes) plus a quiet, version-persisted dismissible top status banner that scrolls and focuses straight to Settings -> App Updates.
+
+### Quality of Life
+
+- Updated `ws-installer` to close automatically once WINSpeedster launches successfully, keeping the result screen open only if launch itself fails (separate error handling from window close).
+- Improved `AppsView` accessibility and reliability: program-specific `aria-label` values on row buttons, retry states when initial fetches fail, reduced-motion-safe scroll and focus on leftover results, admin lock badges on disabled Uninstall buttons, and unchecked defaults for leftover deletion checkboxes so fuzzy matches are never removed by accident.
+- Freed `Ctrl+0` / `Cmd+0` for WebView2 zoom reset (Settings uses `Ctrl+,` / `Cmd+,`), ignored shortcuts while dialogs or text inputs are active, aligned EN `Apps & Updates` accessible name (WCAG 2.5.3), added `aria-labelledby` and `scroll-mt-4` on the App Updates section, and updated in-app `changelogItems` copy.
+
+### Changes
+
+- Updated `DashboardView` Quick Actions to show **Apps & Updates** in the 3x2 grid alongside Deep Cleaner, Storage Map, Optimizer, Driver Manager, and Malware Finder.
+- Updated `SECURITY.md` and `README.md` for `v1.1.0` and the dedicated Uninstall & Update Apps module.
+
+### Security
+
+- Hardened the in-app updater (`updater.rs`): verified live E2E download and SHA-256 checking against published GitHub release `v1.0.3`, added UTF-8 BOM stripping, rejected conflicting duplicate manifest hashes and subdir prefixes, enforced ASCII and no `%25` double-encoding in URL paths, applied full checks to `is_api_url`, trimmed redirected URLs, switched staging to `ProjectDirs::cache_dir()` with CSPRNG UUIDv4 + ancestor reparse checks + `FILE_FLAG_OPEN_REPARSE_POINT`, pinned Windows `current_dir` to `System32`, and added constant-time SHA-256 verification.
+- Blocked `ws-installer` from falling back to user-writable `%LOCALAPPDATA%` when running as admin.
+- Anchored the uninstaller exit-code parser regex in `uninstallerError.ts` and validated `Number.isSafeInteger(code)`.
+
 ## [1.0.3] - 2027-01-01
 
 ### Fixes

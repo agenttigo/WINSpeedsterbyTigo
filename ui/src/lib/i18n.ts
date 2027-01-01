@@ -10,10 +10,15 @@ const hu = {
   skipToContent: "Ugrás a tartalomhoz",
   navMaintain: "Karbantartás",
   navSystem: "Rendszer",
+  navPrimaryLabel: "Fő navigáció",
   navDashboard: "Áttekintő",
   navCleaner: "Mély Takarító",
   navStorage: "Tárhely-elemző",
   navOptimizer: "Gyorsító",
+  navApps: "Programok",
+  appsTitle: "Programok eltávolítása és frissítése",
+  appsSubtitle:
+    "Telepített Win32 programok biztonságos eltávolítása maradékkereséssel és programfrissítés (winget).",
   navDrivers: "Driverek",
   navSecurity: "Malware Finder",
   navRepair: "Rendszerjavítás",
@@ -64,7 +69,8 @@ const hu = {
   quickActions: "Gyors műveletek",
   qaCleanerSub: "Cache és ideiglenes fájlok",
   qaStorageSub: "Nagy fájlok és duplikátumok",
-  qaOptimizerSub: "Indítópult, tweak és frissítők",
+  qaOptimizerSub: "Indítópult, tweak és debloater",
+  qaAppsSub: "Eltávolító, maradékok és frissítők",
   qaDriversSub: "Leltár, WHQL és mentések",
   qaSecuritySub: "Szkenner, audit és karantén",
   qaRollbackSub: "Visszaállítási pont és napló",
@@ -184,11 +190,11 @@ const hu = {
     "WINSpeedster by Tigo: reklámmentes Windows karbantartó Rust és Tauri v2 alapokon.",
   changelogTitle: "Újdonságok",
   changelogItems: [
-    "Rendszer témakövetés (System / Világos / Sötét): az app és a telepítő élőben követi a Windows világos/sötét módját.",
-    "Egyedi Apple Liquid Glass telepítő (ws-installer): HU/EN nyelv, témaváltó, élő százalékos folyamatjelző és frissítés/javítás/eltávolítás kezelés.",
-    "Biztonsági szigorítás a telepítőben: szigorú HKLM/HKCU registry ellenőrzés, reparse-védett kicsomagolás, védett DACL, System32 munkakönyvtár és SHA-256 ellenőrzés.",
-    "Sötét mód villanásmentes indulása CSS media query alapértelmezéssel és pontosított WCAG 1.4.11 világos kontraszttal.",
-    "Fejlesztett fókuszkezelés a ConfirmModal ablakban és különálló BaseErrorBoundary a telepítőben.",
+    "Különálló Programok eltávolítása és frissítése nézet (eltávolító, maradékkereső és winget frissítő).",
+    "Javított beépített frissítő (302 átirányítás, SAS query, BOM-kezelés, UUID staging és állandó idejű SHA-256 ellenőrzés).",
+    "Feltűnőbb frissítésjelző az oldalsávon és csendes, verzióhoz kötve elrejthető felső értesítősáv.",
+    "A telepítő automatikusan bezáródik, miután sikeresen elindította a WINSpeedstert.",
+    "Érthető magyar és angol leírások az eltávolítási hibakódokhoz (pl. Copilot 20, CCleaner 7 11111, 1602, 1603, 1618).",
   ],
 
   // Stability, Cancellation & Diagnostics (v0.5.0)
@@ -199,6 +205,13 @@ const hu = {
   autoCheckUpdatesDesc:
     "Csendes háttérellenőrzés a GitHub Releases API-n; új verzió esetén jelvény jelenik meg az oldalsávon.",
   updBadgeLabel: "Új verzió érhető el",
+  updBadgeShort: "Frissítés",
+  updSidebarTitle: "Új verzió érhető el",
+  updSidebarCta: "Frissítés megnyitása",
+  updBannerTitle: (ver: string) => `Új WINSpeedster verzió érhető el: v${ver}`,
+  updBannerBody: (cur: string) =>
+    `Jelenlegi verzió: v${cur}. Nyisd meg a Beállításokat a változáslista megtekintéséhez és az SHA-256 ellenőrzött frissítéshez.`,
+  updBannerBtn: "Frissítés most",
   updPortableNoticeTitle: "Hordozható (portable) mód észlelve",
   updPortableNoticeBody:
     "A beépített frissítő a szabványos telepítőt (x64-setup.exe) tölti le és indítja el. A hordozható .exe fájlt a kiadási oldalról töltheted le kézzel.",
@@ -217,7 +230,7 @@ const hu = {
   // Optimizer (Phase 2)
   optTitle: "Gyorsító & Rendszeroptimalizáló",
   optSubtitle:
-    "Minden indítópult-, tweak-, szolgáltatás- és DNS-módosítás egy kattintással visszavonható.",
+    "Az indítópult-, tweak-, szolgáltatás- és DNS-módosítások egy kattintással visszavonhatók.",
   optTabStartup: "Indítópult",
   optTabTweaks: "Tweak & Szerviz",
   optTabDebloat: "Debloater",
@@ -247,7 +260,7 @@ const hu = {
   optUninstErrMissingPackage:
     "A program telepítőcsomagja hiányzik vagy sérült. Telepítsd újra a programot, vagy töröld a Windows Gépházból.",
   optUninstErrChromiumOrPartial:
-    "Chromium, Edge vagy Copilot típusú eltávolító részleges vagy már befejezett törlést jelezhet. Frissítsd a listát: ha még megjelenik, zárd be a böngészőt és a futó folyamatokat, vagy távolítsd el a Windows Gépházban.",
+    "Chromium, Edge vagy Copilot típusú eltávolító részleges vagy már befejezett törlés után is ezt a kódot adhatja. Frissítsd a listát: ha még megjelenik, zárd be a böngészőt és a futó folyamatokat, vagy távolítsd el a Windows Gépházban.",
   optUninstErrVendorCustom:
     "Egyedi gyártói eltávolítási hiba (gyakori például CCleaner 7 vagy biztonsági programoknál, ha egy háttérszolgáltatás blokkolja a törlést). Zárd be a programot a tálcán, vagy távolítsd el a Windows Gépházban.",
   optUninstErrGeneric: (code: number) =>
@@ -572,10 +585,15 @@ const en: typeof hu = {
   skipToContent: "Skip to content",
   navMaintain: "Maintenance",
   navSystem: "System",
+  navPrimaryLabel: "Primary navigation",
   navDashboard: "Overview",
   navCleaner: "Deep Cleaner",
   navStorage: "Storage Map",
   navOptimizer: "Optimizer",
+  navApps: "Apps & Updates",
+  appsTitle: "Uninstall & Update Apps",
+  appsSubtitle:
+    "Safely uninstall Win32 apps with leftover cleanup and update installed apps via winget.",
   navDrivers: "Drivers",
   navSecurity: "Malware Finder",
   navRepair: "System Repair",
@@ -626,7 +644,8 @@ const en: typeof hu = {
   quickActions: "Quick actions",
   qaCleanerSub: "Caches and temporary files",
   qaStorageSub: "Large files and duplicates",
-  qaOptimizerSub: "Startup, tweaks, and updates",
+  qaOptimizerSub: "Startup, tweaks, and debloater",
+  qaAppsSub: "Uninstaller, leftovers, and updates",
   qaDriversSub: "Inventory, WHQL, and backups",
   qaSecuritySub: "Scanner, audit, and quarantine",
   qaRollbackSub: "Restore points and history",
@@ -746,11 +765,11 @@ const en: typeof hu = {
     "WINSpeedster by Tigo: ad-free Windows maintenance utility built on Rust and Tauri v2.",
   changelogTitle: "What's new",
   changelogItems: [
-    "Added live OS theme following (System, Light, Dark) across both the main app and the setup wrapper.",
-    "Added a custom Liquid Glass setup wrapper (ws-installer) with HU/EN UI, theme switcher, percent progress bar, and clean/upgrade/repair/downgrade/uninstall modes.",
-    "Hardened installer trust boundaries: strict HKLM/DisplayName registry verification, ancestor reparse checks, protected staging DACL, System32 working directory, and locked SHA-256 verification.",
-    "Added CSS prefers-color-scheme fallback to prevent light flashes on Dark OS and raised light-mode control border contrast for WCAG 1.4.11.",
-    "Decoupled BaseErrorBoundary for the installer and fixed ConfirmModal focus trapping when toggling child controls.",
+    "Added a dedicated Uninstall & Update Apps view combining Win32 uninstaller, leftover cleanup, and winget updates.",
+    "Fixed the in-app updater (302 redirects, signed SAS query parameters, BOM stripping, UUID staging, and constant-time SHA-256 verification).",
+    "Added a clear sidebar update callout card and a quiet, dismissible status banner that scrolls straight to the update section.",
+    "Updated ws-installer to close automatically once WINSpeedster launches successfully.",
+    "Added plain-language HU and EN explanations for uninstaller exit codes (Copilot 20, CCleaner 7 11111, 1602, 1603, 1618, and fallback codes).",
   ],
 
   // Stability, Cancellation & Diagnostics (v0.5.0)
@@ -761,6 +780,13 @@ const en: typeof hu = {
   autoCheckUpdatesDesc:
     "Runs a quiet GitHub Releases check at launch and shows a badge in the sidebar when a newer version is available.",
   updBadgeLabel: "Update available",
+  updBadgeShort: "Update",
+  updSidebarTitle: "Update available",
+  updSidebarCta: "Open update",
+  updBannerTitle: (ver: string) => `New WINSpeedster update available: v${ver}`,
+  updBannerBody: (cur: string) =>
+    `Installed: v${cur}. Open Settings to review release notes and install with SHA-256 verification.`,
+  updBannerBtn: "Update now",
   updPortableNoticeTitle: "Portable mode detected",
   updPortableNoticeBody:
     "The built-in updater downloads and launches the standard installer (x64-setup.exe). Download the portable .exe manually from the release page.",

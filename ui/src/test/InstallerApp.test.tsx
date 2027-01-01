@@ -177,4 +177,66 @@ describe("InstallerApp", () => {
       expect(runSpy).toHaveBeenCalledWith("downgrade", false);
     });
   });
+
+  it("auto-closes installer after successful auto-launch and stays open if launch fails", async () => {
+    vi.spyOn(installerApi, "getState").mockResolvedValue({
+      targetVersion: "1.1.0",
+      installedVersion: null,
+      mode: "clean",
+      installDir: "C:\\Program Files\\WINSpeedster",
+      canUninstall: false,
+      helperRunning: false,
+      payloadEmbedded: true,
+      isWindows: true,
+      isMockMode: false,
+      requiresElevation: true,
+      isElevated: false,
+    });
+    vi.spyOn(installerApi, "runAction").mockResolvedValue({
+      success: true,
+      exitCode: 0,
+      action: "install",
+      cancelled: false,
+      messageHu: "Kész",
+      messageEn: "Done",
+    });
+    const launchSpy = vi.spyOn(installerApi, "launchApp").mockResolvedValue();
+    const closeSpy = vi.spyOn(installerApi, "close").mockResolvedValue();
+
+    const { unmount } = render(<InstallerApp />);
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /^Install$|^Telepítés$/i })).toBeEnabled();
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^Install$|^Telepítés$/i }));
+    await waitFor(() => {
+      expect(launchSpy).toHaveBeenCalledTimes(1);
+      expect(closeSpy).toHaveBeenCalledTimes(1);
+    });
+    unmount();
+
+    launchSpy.mockRejectedValueOnce(new Error("launch blocked"));
+    closeSpy.mockClear();
+    const { unmount: unmount2 } = render(<InstallerApp />);
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /^Install$|^Telepítés$/i })).toBeEnabled();
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^Install$|^Telepítés$/i }));
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).toBeInTheDocument();
+    });
+    expect(closeSpy).not.toHaveBeenCalled();
+    unmount2();
+
+    launchSpy.mockResolvedValueOnce();
+    closeSpy.mockRejectedValueOnce(new Error("close failed"));
+    render(<InstallerApp />);
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /^Install$|^Telepítés$/i })).toBeEnabled();
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^Install$|^Telepítés$/i }));
+    await waitFor(() => {
+      expect(screen.getByRole("status")).toBeInTheDocument();
+    });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
 });
