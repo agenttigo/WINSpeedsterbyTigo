@@ -55,6 +55,7 @@ fn emit_progress(
     );
 }
 
+#[allow(clippy::too_many_arguments)]
 fn emit_progress_localized(
     app: &AppHandle,
     op: &str,
@@ -2116,6 +2117,7 @@ pub async fn check_app_update(state: State<'_, AppState>) -> Result<AppUpdateInf
                 installer_name: None,
                 installer_url: None,
                 checksums_url: None,
+                signature_url: None,
                 release_notes: "Mock dev mode: GitHub release check skipped.".to_string(),
                 published_at: None,
                 is_mock: true,

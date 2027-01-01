@@ -15,11 +15,15 @@ const MAX_EXTENSIONS: usize = 12;
 const MAX_WALK_DEPTH: usize = 32;
 const MAX_WALK_ENTRIES: usize = 500_000;
 
+type ExtTotalsMap = HashMap<String, (u64, u64)>;
+type WalkDirTotals = (u64, u64, u64, u64, Vec<FileEntry>, ExtTotalsMap);
+type DirStatResult = (FolderStat, u64, u64, Vec<FileEntry>, ExtTotalsMap);
+
 fn walk_dir_totals(
     dir: &Path,
     whitelist: &[String],
     cancel: &AtomicBool,
-) -> Result<(u64, u64, u64, u64, Vec<FileEntry>, HashMap<String, (u64, u64)>), String> {
+) -> Result<WalkDirTotals, String> {
     let mut total_bytes = 0u64;
     let mut file_count = 0u64;
     let mut dir_count = 0u64;
@@ -96,7 +100,7 @@ fn walk_dir_totals(
                 modified_ts,
                 extension: if ext == "(none)" { String::new() } else { ext },
             });
-            top_files.sort_by(|a, b| b.size_bytes.cmp(&a.size_bytes));
+            top_files.sort_by_key(|a| std::cmp::Reverse(a.size_bytes));
             top_files.truncate(MAX_LARGEST_FILES);
         }
     }
@@ -163,10 +167,7 @@ where
 
     let total_dirs = subdirs.len() as u64;
     let done_dirs = AtomicUsize::new(0);
-    let dir_results_res: Result<
-        Vec<(FolderStat, u64, u64, Vec<FileEntry>, HashMap<String, (u64, u64)>)>,
-        String,
-    > = subdirs
+    let dir_results_res: Result<Vec<DirStatResult>, String> = subdirs
         .par_iter()
         .map(|dir| {
             if cancel.load(Ordering::Relaxed) {
@@ -275,7 +276,7 @@ where
         });
     }
 
-    folders.sort_by(|a, b| b.size_bytes.cmp(&a.size_bytes));
+    folders.sort_by_key(|a| std::cmp::Reverse(a.size_bytes));
     if folders.len() > MAX_FOLDERS {
         let rest = folders.split_off(MAX_FOLDERS);
         let rest_bytes: u64 = rest.iter().map(|f| f.size_bytes).sum();
@@ -298,7 +299,7 @@ where
         };
     }
 
-    largest_files.sort_by(|a, b| b.size_bytes.cmp(&a.size_bytes));
+    largest_files.sort_by_key(|a| std::cmp::Reverse(a.size_bytes));
     largest_files.truncate(MAX_LARGEST_FILES);
 
     let mut extensions: Vec<ExtensionStat> = ext_totals
@@ -314,7 +315,7 @@ where
             },
         })
         .collect();
-    extensions.sort_by(|a, b| b.size_bytes.cmp(&a.size_bytes));
+    extensions.sort_by_key(|a| std::cmp::Reverse(a.size_bytes));
     extensions.truncate(MAX_EXTENSIONS);
 
     Ok(StorageAnalysisResult {

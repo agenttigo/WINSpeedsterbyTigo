@@ -38,7 +38,7 @@ const TAB_ORDER: NavTab[] = [
   "repair",
   "rollback",
 ];
-const APP_VERSION_FALLBACK = "1.1.0";
+const APP_VERSION_FALLBACK = "1.2.0";
 const DISMISSED_UPDATE_KEY = "ws.dismissedUpdateVersion";
 
 function readDismissedUpdateVersion(): string | null {

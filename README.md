@@ -4,6 +4,13 @@ WINSpeedster by Tigo is a lightweight Windows maintenance utility built with Rus
 
 > **100% vibe coded:** This project was built entirely with AI assistance from planning through implementation and review. Before trusting any system action, review the code or run automated tests, and always keep a System Restore Point or driver backup before major changes.
 
+## System Requirements
+
+- **OS:** Windows 10 (version 1809 or newer) or Windows 11, x64 (`x86_64-pc-windows-msvc`).
+- **Runtime:** Microsoft Edge WebView2 Runtime (preinstalled on Windows 11 and most updated Windows 10 systems; the standard installer checks and prompts if missing).
+- **Privileges:** Standard user account for browsing, scanning, and `HKCU` actions. Administrator approval (UAC) is requested only when an action needs system rights (`Windows\Temp`, `%PROGRAMDATA%`, `HKLM` uninstallers, WHQL driver updates, or SFC/DISM).
+- **Optional:** Windows Package Manager (`winget`, preinstalled on Windows 11 via App Installer) for third-party app updates, and an optional VirusTotal API key for cloud hash lookups (defaults to MalwareBazaar when blank).
+
 ## Why Use WINSpeedster
 
 Most Windows maintenance tools either push subscriptions, sit in your system tray eating RAM, or run risky "registry cleaner" tweaks that do not speed up modern Windows. WINSpeedster takes a narrower approach:
@@ -50,7 +57,7 @@ A practical routine keeps Windows clean without breaking anything:
 - Machine-wide `perMachine` install and Admin-ACL `%PROGRAMDATA%\WINSpeedster\` vaults for quarantine, driver backups, and restore point cache.
 - Strict WebView CSP, navigation guard, IPC input validation, and environment-passed PowerShell parameters (`$env:WS_*`).
 - Write-only VirusTotal API key storage (Windows DPAPI in production builds; `0600` file permissions on non-Windows dev hosts).
-- Single-instance locking, safe path and symlink/junction checks across deletion and diagnostic export, and SHA-256 verification on downloaded updates.
+- Single-instance locking, handle-based Win32 deletion (`FILE_FLAG_OPEN_REPARSE_POINT`, `GetFinalPathNameByHandleW`, `SetFileInformationByHandle`, hardlink rejection) under `Windows\Temp\` and `%PROGRAMDATA%`, symlink/junction guards on diagnostic export, and offline Ed25519 + SHA-256 verification on downloaded updates.
 
 For vulnerability reporting and full control details, see [SECURITY.md](SECURITY.md). For release history, see [CHANGELOG.md](CHANGELOG.md).
 
@@ -96,7 +103,7 @@ pnpm --dir ui build:installer
 
 ## Windows Releases & Verification
 
-GitHub Actions (`.github/workflows/build-windows.yml`) builds the portable `winspeedster.exe`, NSIS `-setup.exe`, and `.msi` packages on `windows-latest`, runs `pnpm --dir ui test`, `cargo test --workspace --locked`, and `ws-helper.exe --selftest`, and publishes `SHA256SUMS.txt` on tagged releases.
+GitHub Actions (`.github/workflows/build-windows.yml`) builds the portable `winspeedster.exe`, NSIS `-setup.exe`, and `.msi` packages on `windows-latest`, runs `pnpm --dir ui test`, `cargo test --workspace --locked`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo audit`, and `ws-helper.exe --selftest`, and publishes `SHA256SUMS.txt` on tagged releases. After each release builds, the maintainer signs `SHA256SUMS.txt` offline with an Ed25519 key (`scripts/sign-release.sh`) and uploads `SHA256SUMS.txt.sig`.
 
 Verify file integrity locally on Windows:
 
@@ -104,4 +111,14 @@ Verify file integrity locally on Windows:
 Get-FileHash .\winspeedster.exe -Algorithm SHA256
 ```
 
+Verify the detached Ed25519 manifest signature from a local clone with Rust installed (exits `0` silently when valid; Bash / Git Bash syntax):
+
+```bash
+cargo run -p ws-sign -- verify --pubkey 0a204fc2df0841d220d0d1c0ecdff5fd7c178bee6acf43646c5b9afc061f341f --in SHA256SUMS.txt --sig SHA256SUMS.txt.sig
+```
+
 Public repositories also attach GitHub Build Provenance Attestations verifiable via `gh attestation verify winspeedster.exe --repo agenttigo/WINSpeedsterbyTigo`.
+
+## License
+
+Licensed under the MIT License. See [LICENSE](LICENSE) for full terms (`agenttigo`).

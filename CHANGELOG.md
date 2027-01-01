@@ -2,6 +2,29 @@
 
 All notable changes to WINSpeedster by Tigo are listed here, grouped consistently by what changed compared to the previous release.
 
+## [1.2.0] - 2027-01-01
+
+### New Features
+
+- Added offline Ed25519 release signing tool (`tools/ws-sign`) and helper script (`scripts/sign-release.sh`) to generate keys outside the repo, sign `SHA256SUMS.txt`, and upload detached `SHA256SUMS.txt.sig` signatures.
+- Added native Windows integration tests covering real NTFS junctions (`mklink /J`) and handle-based deletion (`core/ws-cleaner`), DPAPI encryption and tamper rejection (`core/ws-rollback`), and `ws-helper` dispatch boundary rejections (`core/ws-helper`).
+
+### Quality of Life
+
+- Expanded `README.md` with System Requirements (Windows 10 1809+ / 11 x64, WebView2 Runtime, privilege notes, optional `winget` and VirusTotal key), Ed25519 verification instructions, and a dedicated MIT License section.
+- Updated `SettingsView` to show a clear notice and keep the one-click update button hidden when a release lacks `SHA256SUMS.txt.sig`.
+
+### Changes
+
+- Added `cargo clippy --workspace --all-targets --locked -- -D warnings` and `cargo audit` gates to `.github/workflows/build-windows.yml`.
+- Updated `SECURITY.md` for `v1.2.0` handle-based deletion, offline Ed25519 verification, and CI gates, and updated in-app `changelogItems`.
+- Gated Windows-only helpers in `installer/src/engine.rs` with `#[cfg(any(windows, test))]` to remove non-Windows dead-code warnings.
+
+### Security
+
+- Required detached Ed25519 signature verification (`ed25519-dalek` `verify_strict`) over raw `SHA256SUMS.txt` bytes using the embedded offline public key before decoding UTF-8 or parsing hashes in `updater.rs`. Unsigned releases fail closed.
+- Replaced path-based deletion under `Windows\Temp\` and `%PROGRAMDATA%` with handle-based Win32 deletion (`core/ws-cleaner/src/safe_delete.rs`): exclusive `CreateFileW` with `FILE_FLAG_OPEN_REPARSE_POINT`, `GetFileInformationByHandle` (rejecting reparse points and hardlinks), `GetFinalPathNameByHandleW` containment check against the verified root handle, and `SetFileInformationByHandle(FileDispositionInfo)` on the same handle.
+
 ## [1.1.0] - 2027-01-01
 
 ### New Features

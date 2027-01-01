@@ -206,6 +206,7 @@ impl RollbackStore {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn append_reversible_history(
         &self,
         action: &str,

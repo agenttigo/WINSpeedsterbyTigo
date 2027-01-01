@@ -177,3 +177,56 @@ pub fn clear_vt_key(data_dir: &Path) -> Result<(), String> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(label: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("ws_secrets_test_{label}_{nanos}"));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn validates_vt_api_key_format() {
+        assert!(validate_vt_api_key("abcd1234_EFGH-5678").is_ok());
+        assert!(validate_vt_api_key("short").is_err());
+        assert!(validate_vt_api_key("bad key with spaces 123456").is_err());
+        assert!(validate_vt_api_key(&"a".repeat(129)).is_err());
+    }
+
+    #[test]
+    fn secret_store_roundtrip_and_clear() {
+        let dir = temp_dir("roundtrip");
+        let sample = "vt_test_key_0123456789abcdef";
+        assert!(!has_vt_key(&dir));
+        save_vt_key(&dir, sample).unwrap();
+        assert!(has_vt_key(&dir));
+        assert_eq!(load_vt_key(&dir).as_deref(), Some(sample));
+
+        #[cfg(windows)]
+        {
+            let raw = fs::read(secret_path(&dir)).unwrap();
+            assert!(
+                !raw.windows(sample.len()).any(|w| w == sample.as_bytes()),
+                "DPAPI file must not store plaintext API key"
+            );
+            let mut corrupted = raw;
+            corrupted[0] ^= 0xFF;
+            fs::write(secret_path(&dir), corrupted).unwrap();
+            assert!(
+                load_vt_key(&dir).is_none(),
+                "Corrupted DPAPI ciphertext must fail decryption"
+            );
+        }
+
+        clear_vt_key(&dir).unwrap();
+        assert!(!has_vt_key(&dir));
+        let _ = fs::remove_dir_all(dir);
+    }
+}

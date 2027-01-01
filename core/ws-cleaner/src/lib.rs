@@ -1,5 +1,6 @@
 pub mod duplicates;
 pub mod engine;
+pub mod safe_delete;
 pub mod safety;
 pub mod storage;
 
@@ -11,6 +12,7 @@ pub use engine::{
     delete_specific_files, has_reparse_ancestor_from, load_default_rules, scan_rules,
     scan_rules_with_progress, scan_rules_with_progress_cancellable,
 };
+pub use safe_delete::{safe_delete_empty_dir_under, safe_delete_file_under};
 pub use safety::is_protected_path;
 pub use storage::{
     analyze_storage, analyze_storage_with_progress, analyze_storage_with_progress_cancellable,
@@ -119,7 +121,7 @@ mod tests {
         };
         let wl = vec![keep.to_string_lossy().to_string()];
 
-        let scan = scan_rules(&provider, &[rule.clone()], &wl);
+        let scan = scan_rules(&provider, std::slice::from_ref(&rule), &wl);
         assert_eq!(scan.total_files, 1);
         assert_eq!(scan.total_bytes, 4096);
 
@@ -277,5 +279,83 @@ mod tests {
         assert!(e3.starts_with("WS_CANCELLED"));
 
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_ntfs_junction_and_handle_deletion_guards() {
+        use std::process::Command;
+
+        let base = make_temp_dir("win_junction");
+        let root = base.join("root");
+        let vendor = root.join("Vendor");
+        let real_app = vendor.join("RealApp");
+        let outside_target = base.join("outside_target");
+        fs::create_dir_all(&real_app).unwrap();
+        fs::create_dir_all(&outside_target).unwrap();
+
+        let real_file = real_app.join("junk.tmp");
+        let victim_file = outside_target.join("keep.tmp");
+        fs::write(&real_file, b"delete-me").unwrap();
+        fs::write(&victim_file, b"must-stay").unwrap();
+
+        let junction = vendor.join("JunctionApp");
+        let status = Command::new("cmd")
+            .args([
+                "/C",
+                "mklink",
+                "/J",
+                &junction.to_string_lossy(),
+                &outside_target.to_string_lossy(),
+            ])
+            .status()
+            .expect("failed to run mklink /J");
+        assert!(status.success(), "mklink /J failed");
+
+        let through_junction = junction.join("keep.tmp");
+        assert!(has_reparse_ancestor_from(&root, &junction));
+        assert!(has_reparse_ancestor_from(&root, &through_junction));
+
+        // Leftover deletion must refuse the junction and leave victim untouched.
+        let leftover_res = delete_leftover_paths_confined(
+            &[junction.to_string_lossy().to_string()],
+            Some(&[root.clone()]),
+            &[],
+        );
+        assert_eq!(leftover_res.deleted_files, 0);
+        assert!(victim_file.exists());
+
+        // Rule cleaner must skip victim through junction while deleting the real file.
+        let provider = TestProvider { base: root.clone() };
+        let rule = CleanerRule {
+            id: "junc_rule".into(),
+            category: CleanerCategory::WindowsSystem,
+            name_hu: "Teszt".into(),
+            name_en: "Test".into(),
+            description_hu: "".into(),
+            description_en: "".into(),
+            paths: vec!["%TEST%".into()],
+            patterns: vec!["*.tmp".into()],
+            risk: CleanerRisk::Safe,
+            requires_admin: false,
+            default_enabled: true,
+            is_recycle_bin: false,
+        };
+        let clean_res = clean_rules(&provider, &[rule], &["junc_rule".into()], &[]);
+        assert_eq!(clean_res.deleted_files, 1);
+        assert!(!real_file.exists());
+        assert!(victim_file.exists());
+
+        // Handle-based delete must reject the junction and files behind it, and delete real empty dirs.
+        assert!(safe_delete_empty_dir_under(Some(&root), &junction, &[]).is_err());
+        assert!(safe_delete_file_under(Some(&root), &through_junction, &[]).is_err());
+        assert!(victim_file.exists());
+        assert!(safe_delete_empty_dir_under(Some(&root), &real_app, &[]).is_ok());
+        assert!(!real_app.exists());
+
+        let _ = Command::new("cmd")
+            .args(["/C", "rmdir", &junction.to_string_lossy()])
+            .status();
+        let _ = fs::remove_dir_all(base);
     }
 }

@@ -190,11 +190,9 @@ const hu = {
     "WINSpeedster by Tigo: reklámmentes Windows karbantartó Rust és Tauri v2 alapokon.",
   changelogTitle: "Újdonságok",
   changelogItems: [
-    "Különálló Programok eltávolítása és frissítése nézet (eltávolító, maradékkereső és winget frissítő).",
-    "Javított beépített frissítő (302 átirányítás, SAS query, BOM-kezelés, UUID staging és állandó idejű SHA-256 ellenőrzés).",
-    "Feltűnőbb frissítésjelző az oldalsávon és csendes, verzióhoz kötve elrejthető felső értesítősáv.",
-    "A telepítő automatikusan bezáródik, miután sikeresen elindította a WINSpeedstert.",
-    "Érthető magyar és angol leírások az eltávolítási hibakódokhoz (pl. Copilot 20, CCleaner 7 11111, 1602, 1603, 1618).",
+    "Offline Ed25519 aláírás-ellenőrzés a frissítőben (SHA256SUMS.txt.sig): aláíratlan vagy módosított kiadások elutasítása.",
+    "TOCTOU-védett, handle-alapú Win32 törlés a Windows\\Temp és %PROGRAMDATA% takarításhoz (reparse point és hardlink tiltással).",
+    "Kibővített README (rendszerkövetelmények, WebView2, MIT licenc) és erősebb CI-kapuk (Clippy, cargo-audit, natív Windows DPAPI és junction tesztek).",
   ],
 
   // Stability, Cancellation & Diagnostics (v0.5.0)
@@ -210,7 +208,7 @@ const hu = {
   updSidebarCta: "Frissítés megnyitása",
   updBannerTitle: (ver: string) => `Új WINSpeedster verzió érhető el: v${ver}`,
   updBannerBody: (cur: string) =>
-    `Jelenlegi verzió: v${cur}. Nyisd meg a Beállításokat a változáslista megtekintéséhez és az SHA-256 ellenőrzött frissítéshez.`,
+    `Jelenlegi verzió: v${cur}. Nyisd meg a Beállításokat a változáslista megtekintéséhez és az Ed25519 + SHA-256 ellenőrzött frissítéshez.`,
   updBannerBtn: "Frissítés most",
   updPortableNoticeTitle: "Hordozható (portable) mód észlelve",
   updPortableNoticeBody:
@@ -299,23 +297,27 @@ const hu = {
   repNetConfirmBody:
     "Ez alaphelyzetbe állítja a Winsock és TCP/IP beállításokat, és a teljes érvényesítéshez újraindítás szükséges.",
 
-  // In-App Updater (v0.4.0)
+  // In-App Updater (v1.2.0)
   updTitle: "Alkalmazás frissítése",
-  updDesc: "Legújabb GitHub kiadás ellenőrzése és SHA-256 ellenőrzött frissítés",
+  updDesc:
+    "Legújabb GitHub kiadás ellenőrzése Ed25519 aláírással és SHA-256 ellenőrzéssel",
   updCheckBtn: "Frissítés keresése",
   updCheckingLabel: "Kapcsolódás a GitHub Releases API-hoz",
-  updDownloadingLabel: "Telepítő letöltése és SHA-256 ellenőrzés",
+  updDownloadingLabel: "Telepítő letöltése, Ed25519 és SHA-256 ellenőrzés",
   updAvailableLabel: "Új verzió érhető el",
   updUpToDateLabel: "Naprakész",
-  updDownloadBtn: "Letöltés és telepítés (SHA-256)",
+  updDownloadBtn: "Letöltés és telepítés",
   updOpenReleaseBtn: "Kiadás megnyitása",
+  updCopyReleaseAria: "Kiadási oldal linkjének másolása",
   updConfirmTitle: "Frissítő telepítő letöltése",
   updConfirmBody:
-    "A program letölti a hivatalos telepítőt és ellenőrzi a SHA-256 ellenőrzőösszegét a SHA256SUMS.txt alapján:",
+    "A program ellenőrzi a SHA256SUMS.txt Ed25519 aláírását, majd letölti és SHA-256-tal ellenőrzi a hivatalos telepítőt:",
   updNoInstallerNote:
     "Ehhez a kiadáshoz nem található telepítőfájl; nyisd meg a GitHub kiadási oldalt.",
+  updMissingSignatureNote:
+    "A kiadás ellenőrzőösszege vagy Ed25519 aláírása (SHA256SUMS.txt / SHA256SUMS.txt.sig) még nincs feltöltve; az automatikus letöltés és telepítés addig le van tiltva.",
   updLaunchedToast: "Ellenőrzött telepítő elindítva",
-  updVerifiedToast: "Telepítő letöltve és SHA-256 ellenőrizve",
+  updVerifiedToast: "Telepítő letöltve, Ed25519 és SHA-256 ellenőrizve",
   optSearchPlaceholder: "Keresés...",
   optTotalLabel: "Összes",
   optEnabledLabel: "Aktív",
@@ -765,11 +767,9 @@ const en: typeof hu = {
     "WINSpeedster by Tigo: ad-free Windows maintenance utility built on Rust and Tauri v2.",
   changelogTitle: "What's new",
   changelogItems: [
-    "Added a dedicated Uninstall & Update Apps view combining Win32 uninstaller, leftover cleanup, and winget updates.",
-    "Fixed the in-app updater (302 redirects, signed SAS query parameters, BOM stripping, UUID staging, and constant-time SHA-256 verification).",
-    "Added a clear sidebar update callout card and a quiet, dismissible status banner that scrolls straight to the update section.",
-    "Updated ws-installer to close automatically once WINSpeedster launches successfully.",
-    "Added plain-language HU and EN explanations for uninstaller exit codes (Copilot 20, CCleaner 7 11111, 1602, 1603, 1618, and fallback codes).",
+    "Added offline Ed25519 signature verification to the updater (SHA256SUMS.txt.sig), rejecting unsigned or tampered releases.",
+    "Switched Windows file and empty-directory deletion under Windows\\Temp and %PROGRAMDATA% to handle-based Win32 checks to close TOCTOU gaps and reject reparse points and hardlinks.",
+    "Expanded README (system requirements, WebView2, MIT license) and hardened CI with Clippy, cargo-audit, and native Windows DPAPI and NTFS junction tests.",
   ],
 
   // Stability, Cancellation & Diagnostics (v0.5.0)
@@ -785,7 +785,7 @@ const en: typeof hu = {
   updSidebarCta: "Open update",
   updBannerTitle: (ver: string) => `New WINSpeedster update available: v${ver}`,
   updBannerBody: (cur: string) =>
-    `Installed: v${cur}. Open Settings to review release notes and install with SHA-256 verification.`,
+    `Installed: v${cur}. Open Settings to review release notes and install with Ed25519 + SHA-256 verification.`,
   updBannerBtn: "Update now",
   updPortableNoticeTitle: "Portable mode detected",
   updPortableNoticeBody:
@@ -874,23 +874,27 @@ const en: typeof hu = {
   repNetConfirmBody:
     "This resets Winsock and TCP/IP settings and requires a restart to take full effect.",
 
-  // In-App Updater (v0.4.0)
+  // In-App Updater (v1.2.0)
   updTitle: "App Updates",
-  updDesc: "Check the latest GitHub release and verify installers with SHA-256",
+  updDesc:
+    "Check the latest GitHub release with Ed25519 signature and SHA-256 verification",
   updCheckBtn: "Check for updates",
   updCheckingLabel: "Checking GitHub Releases API",
-  updDownloadingLabel: "Downloading installer and verifying SHA-256",
+  updDownloadingLabel: "Downloading installer and verifying Ed25519 + SHA-256",
   updAvailableLabel: "Update available",
   updUpToDateLabel: "Up to date",
-  updDownloadBtn: "Download and install (SHA-256)",
+  updDownloadBtn: "Download and install",
   updOpenReleaseBtn: "Open release page",
+  updCopyReleaseAria: "Copy release page link",
   updConfirmTitle: "Download verified update",
   updConfirmBody:
-    "The official installer will be downloaded and checked against SHA256SUMS.txt before launch:",
+    "The app verifies the Ed25519 signature on SHA256SUMS.txt, then downloads and checks the installer with SHA-256:",
   updNoInstallerNote:
     "No matching installer asset was found for this release; open the GitHub release page.",
+  updMissingSignatureNote:
+    "The release checksum or Ed25519 signature (SHA256SUMS.txt / SHA256SUMS.txt.sig) is not published yet; automatic download and install are disabled until both are available.",
   updLaunchedToast: "Verified installer launched",
-  updVerifiedToast: "Installer downloaded and SHA-256 verified",
+  updVerifiedToast: "Installer downloaded, Ed25519 and SHA-256 verified",
   optSearchPlaceholder: "Search...",
   optTotalLabel: "Total",
   optEnabledLabel: "Enabled",

@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+#[cfg(any(windows, test))]
 use std::path::{Component, Path, PathBuf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -109,6 +110,7 @@ pub fn classify_install_mode(installed_version: Option<&str>, target_version: &s
     }
 }
 
+#[cfg(any(windows, test))]
 pub fn constant_time_eq_hex(a: &str, b: &str) -> bool {
     let ab = a.trim().as_bytes();
     let bb = b.trim().as_bytes();
@@ -143,17 +145,20 @@ pub fn is_allow_downgrade_arg<S: AsRef<std::ffi::OsStr>>(args: &[S]) -> bool {
     })
 }
 
+#[cfg(any(windows, test))]
 fn is_windows_absolute(raw: &str) -> bool {
     let b = raw.as_bytes();
     b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/')
 }
 
+#[cfg(any(windows, test))]
 fn normalize_win_path(raw: &str) -> String {
     raw.replace('/', "\\")
         .trim_end_matches(['\\', ' '])
         .to_ascii_lowercase()
 }
 
+#[cfg(any(windows, test))]
 pub fn is_user_drop_directory(path: &Path) -> bool {
     let norm = format!("\\{}\\", normalize_win_path(&path.to_string_lossy()));
     norm.contains(r"\downloads\")
@@ -162,10 +167,12 @@ pub fn is_user_drop_directory(path: &Path) -> bool {
         || norm.contains(r"\windows\temp\")
 }
 
+#[cfg(any(windows, test))]
 pub fn extract_install_dir_from_display_icon(raw: &str) -> Option<PathBuf> {
     extract_parent_if_exe(raw, "winspeedster.exe", true)
 }
 
+#[cfg(any(windows, test))]
 fn extract_parent_if_exe(raw: &str, expected_exe: &str, strip_icon_index: bool) -> Option<PathBuf> {
     let mut trimmed = raw.trim();
     if strip_icon_index {
@@ -203,6 +210,7 @@ fn extract_parent_if_exe(raw: &str, expected_exe: &str, strip_icon_index: bool) 
     Some(parent)
 }
 
+#[cfg(any(windows, test))]
 pub fn validate_uninstaller_path(raw: &str, install_dir: Option<&Path>) -> Result<PathBuf, String> {
     let mut trimmed = raw.trim();
     if trimmed.is_empty() || trimmed.len() > 4096 || trimmed.chars().any(|c| c.is_control()) {

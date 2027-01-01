@@ -251,7 +251,7 @@ where
         });
     let mut groups = groups_res?;
 
-    groups.sort_by(|a, b| b.wasted_bytes.cmp(&a.wasted_bytes));
+    groups.sort_by_key(|a| std::cmp::Reverse(a.wasted_bytes));
     let total_duplicate_files = groups
         .iter()
         .map(|g| g.files.len().saturating_sub(1) as u64)

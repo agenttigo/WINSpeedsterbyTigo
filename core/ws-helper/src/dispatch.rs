@@ -277,7 +277,7 @@ pub fn dispatch_request_cancellable(
         } => {
             if entry_id.is_empty()
                 || entry_id.len() > 128
-                || entry_id.contains(['/', '\\'])
+                || entry_id.contains(['/', '\\', ':'])
                 || entry_id.contains("..")
                 || entry_id.chars().any(|c| c.is_control())
             {
@@ -292,7 +292,7 @@ pub fn dispatch_request_cancellable(
         HelperRequest::DeleteQuarantineEntry { entry_id } => {
             if entry_id.is_empty()
                 || entry_id.len() > 128
-                || entry_id.contains(['/', '\\'])
+                || entry_id.contains(['/', '\\', ':'])
                 || entry_id.contains("..")
                 || entry_id.chars().any(|c| c.is_control())
             {
@@ -320,13 +320,15 @@ pub fn dispatch_request_cancellable(
             validate_whitelist(&whitelist)?;
             // Strict root confinement inside the elevated boundary: only %PROGRAMDATA% allowed directly
             let mut allowed_roots = Vec::new();
+            let mut effective_whitelist = whitelist.clone();
             if let Some(pd) = provider.expand_env_path("%PROGRAMDATA%") {
+                effective_whitelist.push(pd.join("WINSpeedster").to_string_lossy().to_string());
                 allowed_roots.push(pd);
             }
             let res = ws_cleaner::delete_leftover_paths_confined(
                 &paths,
                 Some(&allowed_roots),
-                &whitelist,
+                &effective_whitelist,
             );
             serde_json::to_value(res).map_err(|e| e.to_string())
         }
@@ -334,5 +336,171 @@ pub fn dispatch_request_cancellable(
             let res = ws_optimizer::run_system_repair_cancellable(provider, action, cancel)?;
             serde_json::to_value(res).map_err(|e| e.to_string())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+    use ws_types::RestorePointInfo;
+    use ws_types::SystemOverview;
+
+    struct MockProvider {
+        program_data: PathBuf,
+    }
+
+    impl SystemProvider for MockProvider {
+        fn get_system_overview(&self) -> SystemOverview {
+            unreachable!()
+        }
+        fn is_elevated(&self) -> bool {
+            true
+        }
+        fn is_mock_mode(&self) -> bool {
+            true
+        }
+        fn expand_env_path(&self, raw: &str) -> Option<PathBuf> {
+            if raw.eq_ignore_ascii_case("%PROGRAMDATA%") {
+                Some(self.program_data.clone())
+            } else {
+                None
+            }
+        }
+        fn query_recycle_bin(&self) -> Result<(u64, u64), String> {
+            Ok((0, 0))
+        }
+        fn empty_recycle_bin(&self) -> Result<(u64, u64), String> {
+            Ok((0, 0))
+        }
+        fn list_restore_points(&self) -> Result<Vec<RestorePointInfo>, String> {
+            Ok(vec![])
+        }
+        fn create_restore_point(&self, _description: &str) -> Result<RestorePointInfo, String> {
+            unreachable!()
+        }
+        fn default_scan_roots(&self) -> Vec<String> {
+            vec![]
+        }
+        fn reset_mock_sandbox(&self) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn dispatch_rejects_unprivileged_and_unsafe_requests() {
+        let provider = MockProvider {
+            program_data: std::env::temp_dir().join("ws_helper_pd_mock"),
+        };
+
+        assert!(dispatch_request(
+            &provider,
+            HelperRequest::UninstallProgram {
+                program_id: "hkcu:SampleApp".to_string(),
+                quiet: true,
+            }
+        )
+        .is_err());
+
+        assert!(dispatch_request(
+            &provider,
+            HelperRequest::SetStartupEnabled {
+                item_id: "hkcu:SampleRun".to_string(),
+                enabled: false,
+            }
+        )
+        .is_err());
+
+        assert!(dispatch_request(
+            &provider,
+            HelperRequest::DeleteLeftoverPaths {
+                paths: vec![],
+                whitelist: vec![],
+            }
+        )
+        .is_err());
+
+        assert!(dispatch_request(
+            &provider,
+            HelperRequest::DeleteLeftoverPaths {
+                paths: (0..51).map(|i| format!("C:\\ProgramData\\App{i}")).collect(),
+                whitelist: vec![],
+            }
+        )
+        .is_err());
+
+        for bad_q in [
+            r"\\server\share\a.exe",
+            "relative/a.exe",
+            r"C:\Temp\..\Windows\cmd.exe",
+            "C:\\Temp\\a\0b.exe",
+        ] {
+            assert!(dispatch_request(
+                &provider,
+                HelperRequest::QuarantineFile {
+                    file_path: bad_q.to_string(),
+                    reason: "test".to_string(),
+                    whitelist: vec![],
+                }
+            )
+            .is_err());
+        }
+
+        for bad_id in ["../evil", "dir/id", "dir\\id"] {
+            assert!(dispatch_request(
+                &provider,
+                HelperRequest::RestoreQuarantineEntry {
+                    entry_id: bad_id.to_string(),
+                    whitelist: vec![],
+                }
+            )
+            .is_err());
+            assert!(dispatch_request(
+                &provider,
+                HelperRequest::DeleteQuarantineEntry {
+                    entry_id: bad_id.to_string(),
+                }
+            )
+            .is_err());
+        }
+
+        assert!(validate_whitelist(&[r"C:\Windows".to_string()]).is_err());
+        assert!(validate_whitelist(&[r"C:\Users\Alice\AppData".to_string()]).is_err());
+        assert!(validate_whitelist(&[r"\\server\share\folder".to_string()]).is_err());
+    }
+
+    #[test]
+    fn leftover_deletion_blocks_outside_and_vault_paths() {
+        let pd = std::env::temp_dir().join(format!("ws_helper_pd_test_{}", std::process::id()));
+        let outside = std::env::temp_dir().join(format!("ws_helper_out_{}", std::process::id()));
+        let vault = pd.join("WINSpeedster").join("vault");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::create_dir_all(&vault).unwrap();
+        let outside_file = outside.join("keep.txt");
+        let vault_file = vault.join("keep.qbin");
+        std::fs::write(&outside_file, b"keep").unwrap();
+        std::fs::write(&vault_file, b"keep").unwrap();
+
+        let provider = MockProvider {
+            program_data: pd.clone(),
+        };
+        let val = dispatch_request(
+            &provider,
+            HelperRequest::DeleteLeftoverPaths {
+                paths: vec![
+                    outside_file.to_string_lossy().to_string(),
+                    vault_file.to_string_lossy().to_string(),
+                    pd.to_string_lossy().to_string(),
+                ],
+                whitelist: vec![],
+            },
+        )
+        .unwrap();
+        assert_eq!(val["deletedFiles"].as_u64(), Some(0));
+        assert!(outside_file.exists());
+        assert!(vault_file.exists());
+
+        let _ = std::fs::remove_dir_all(pd);
+        let _ = std::fs::remove_dir_all(outside);
     }
 }

@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 fn is_ascii_drive_prefix(s: &str) -> bool {
     let b = s.as_bytes();
@@ -61,9 +61,7 @@ fn lexical_normalize(input: &str) -> Option<String> {
             continue;
         }
         if part == ".." {
-            if stack.pop().is_none() {
-                return None;
-            }
+            stack.pop()?;
             continue;
         }
         if clean.is_empty() {
@@ -104,26 +102,20 @@ fn resolve_canonical_string(path: &Path) -> Option<Option<String>> {
             // Walk up ancestors to resolve symlinks like macOS /var -> /private/var
             let mut remainder: Vec<String> = Vec::new();
             let mut cur = path;
-            loop {
-                if let Some(name) = cur.file_name() {
-                    remainder.push(name.to_string_lossy().to_string());
-                } else {
+            while let Some(name) = cur.file_name() {
+                remainder.push(name.to_string_lossy().to_string());
+                let Some(parent) = cur.parent() else {
                     break;
-                }
-                match cur.parent() {
-                    Some(parent) => {
-                        if let Ok(canon_parent) = fs::canonicalize(parent) {
-                            let mut combined = PathBuf::from(canon_parent);
-                            for seg in remainder.into_iter().rev() {
-                                combined.push(seg);
-                            }
-                            let norm = lexical_normalize(&combined.to_string_lossy())?;
-                            return Some(Some(norm));
-                        }
-                        cur = parent;
+                };
+                if let Ok(canon_parent) = fs::canonicalize(parent) {
+                    let mut combined = canon_parent;
+                    for seg in remainder.into_iter().rev() {
+                        combined.push(seg);
                     }
-                    None => break,
+                    let norm = lexical_normalize(&combined.to_string_lossy())?;
+                    return Some(Some(norm));
                 }
+                cur = parent;
             }
             Some(None)
         }

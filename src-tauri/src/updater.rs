@@ -1,3 +1,4 @@
+use ed25519_dalek::{Signature, VerifyingKey};
 use sha2::{Digest, Sha256};
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
@@ -15,29 +16,72 @@ const ALLOWED_ASSET_HOSTS: &[&str] = &[
 ];
 const MAX_JSON_BYTES: u64 = 512 * 1024;
 const MAX_CHECKSUM_BYTES: u64 = 64 * 1024;
+const MAX_SIG_BYTES: u64 = 512;
 const MAX_INSTALLER_BYTES: u64 = 150 * 1024 * 1024;
 const MAX_DOWNLOAD_SECS: u64 = 180;
 
+// Read by scripts/sign-release.sh and verified against RELEASE_SIGNING_PUBLIC_KEY in unit tests.
+#[allow(dead_code)]
+pub const RELEASE_SIGNING_PUBLIC_KEY_HEX: &str =
+    "0a204fc2df0841d220d0d1c0ecdff5fd7c178bee6acf43646c5b9afc061f341f";
+pub const RELEASE_SIGNING_PUBLIC_KEY: [u8; 32] = [
+    0x0a, 0x20, 0x4f, 0xc2, 0xdf, 0x08, 0x41, 0xd2, 0x20, 0xd0, 0xd1, 0xc0, 0xec, 0xdf, 0xf5,
+    0xfd, 0x7c, 0x17, 0x8b, 0xee, 0x6a, 0xcf, 0x43, 0x64, 0x6c, 0x5b, 0x9a, 0xfc, 0x06, 0x1f,
+    0x34, 0x1f,
+];
+
+fn parse_hex_bytes<const N: usize>(raw: &str) -> Option<[u8; N]> {
+    let trimmed = raw.trim();
+    if trimmed.len() != N * 2 || !trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let mut out = [0u8; N];
+    let bytes = trimmed.as_bytes();
+    for (i, slot) in out.iter_mut().enumerate() {
+        let pair = std::str::from_utf8(&bytes[i * 2..i * 2 + 2]).ok()?;
+        *slot = u8::from_str_radix(pair, 16).ok()?;
+    }
+    Some(out)
+}
+
+pub fn verify_manifest_signature(
+    manifest_bytes: &[u8],
+    sig_text: &str,
+    pubkey_bytes: &[u8; 32],
+) -> Result<(), String> {
+    let sig_bytes = parse_hex_bytes::<64>(sig_text)
+        .ok_or_else(|| "Malformed Ed25519 signature in SHA256SUMS.txt.sig.".to_string())?;
+    let verifying_key = VerifyingKey::from_bytes(pubkey_bytes)
+        .map_err(|_| "Invalid embedded Ed25519 public key.".to_string())?;
+    let signature = Signature::from_bytes(&sig_bytes);
+    verifying_key
+        .verify_strict(manifest_bytes, &signature)
+        .map_err(|_| "Ed25519 signature verification failed for SHA256SUMS.txt.".to_string())
+}
+
 pub fn is_valid_semver(raw: &str) -> bool {
-    let trimmed = raw.trim().trim_start_matches('v');
-    if trimmed.is_empty() || trimmed.len() > 24 {
-        return false;
-    }
-    let parts: Vec<&str> = trimmed.split('.').collect();
-    if parts.len() != 3 {
-        return false;
-    }
-    parts
-        .iter()
-        .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+    parse_semver(raw).is_some()
 }
 
 fn parse_semver(raw: &str) -> Option<(u64, u64, u64)> {
-    let trimmed = raw.trim().trim_start_matches('v');
+    let trimmed = raw.trim();
+    let trimmed = trimmed.strip_prefix('v').unwrap_or(trimmed);
+    if trimmed.is_empty() || trimmed.len() > 24 {
+        return None;
+    }
     let mut parts = trimmed.split('.');
-    let major = parts.next()?.parse::<u64>().ok()?;
-    let minor = parts.next()?.parse::<u64>().ok()?;
-    let patch = parts.next()?.parse::<u64>().ok()?;
+    let parse_seg = |seg: &str| -> Option<u64> {
+        if seg.is_empty()
+            || !seg.bytes().all(|b| b.is_ascii_digit())
+            || (seg.len() > 1 && seg.starts_with('0'))
+        {
+            return None;
+        }
+        seg.parse::<u64>().ok()
+    };
+    let major = parse_seg(parts.next()?)?;
+    let minor = parse_seg(parts.next()?)?;
+    let patch = parse_seg(parts.next()?)?;
     if parts.next().is_some() {
         return None;
     }
@@ -106,8 +150,12 @@ pub fn parse_sha256_manifest(manifest: &str, filename: &str) -> Option<String> {
             continue;
         }
         let mut parts = trimmed.splitn(2, |c: char| c.is_whitespace());
-        let hash = parts.next()?.trim();
-        let name_raw = parts.next()?.trim().trim_start_matches('*');
+        let Some(hash) = parts.next().map(str::trim) else {
+            continue;
+        };
+        let Some(name_raw) = parts.next().map(|s| s.trim().trim_start_matches('*')) else {
+            continue;
+        };
         if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
             continue;
         }
@@ -139,12 +187,6 @@ fn constant_time_eq_hex(a: &str, b: &str) -> bool {
         diff |= x.to_ascii_lowercase() ^ y.to_ascii_lowercase();
     }
     invalid == 0 && diff == 0
-}
-
-#[cfg(windows)]
-fn system32_dir() -> PathBuf {
-    let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string());
-    PathBuf::from(format!(r"{}\System32", root.trim_end_matches(['\\', '/'])))
 }
 
 fn build_agent() -> ureq::Agent {
@@ -216,7 +258,7 @@ fn sweep_stale_update_dirs(base: &std::path::Path) {
 fn prepare_update_dir() -> Result<PathBuf, String> {
     let base = directories::ProjectDirs::from("io", "tigo", "WINSpeedster")
         .map(|d| d.cache_dir().to_path_buf())
-        .unwrap_or_else(std::env::temp_dir);
+        .ok_or_else(|| "Failed to resolve private user cache directory.".to_string())?;
     check_no_reparse_ancestors(&base, false)?;
     fs::create_dir_all(&base)
         .map_err(|e| format!("Failed to prepare update cache directory: {e}"))?;
@@ -299,10 +341,11 @@ fn fetch_release_json(url: &str) -> Result<serde_json::Value, String> {
 fn extract_release_assets(
     json: &serde_json::Value,
     expected_version: &str,
-) -> (Option<(String, String)>, Option<String>) {
+) -> (Option<(String, String)>, Option<String>, Option<String>) {
     let expected_installer = format!("WINSpeedster_{expected_version}_x64-setup.exe");
     let mut installer: Option<(String, String)> = None;
     let mut checksums: Option<String> = None;
+    let mut signature: Option<String> = None;
     if let Some(assets) = json.get("assets").and_then(|v| v.as_array()) {
         for a in assets {
             let name = a.get("name").and_then(|v| v.as_str()).unwrap_or("");
@@ -316,12 +359,14 @@ fn extract_release_assets(
             }
             if name.eq_ignore_ascii_case("SHA256SUMS.txt") && checksums.is_none() {
                 checksums = Some(url.to_string());
+            } else if name.eq_ignore_ascii_case("SHA256SUMS.txt.sig") && signature.is_none() {
+                signature = Some(url.to_string());
             } else if name.eq_ignore_ascii_case(&expected_installer) && installer.is_none() {
                 installer = Some((name.to_string(), url.to_string()));
             }
         }
     }
-    (installer, checksums)
+    (installer, checksums, signature)
 }
 
 pub fn check_for_update(current_version: &str) -> Result<AppUpdateInfo, String> {
@@ -353,7 +398,7 @@ pub fn check_for_update(current_version: &str) -> Result<AppUpdateInfo, String> 
         .get("published_at")
         .and_then(|v| v.as_str())
         .map(str::to_string);
-    let (installer, checksums_url) = extract_release_assets(&json, &latest_version);
+    let (installer, checksums_url, signature_url) = extract_release_assets(&json, &latest_version);
     let (installer_name, installer_url) = match installer {
         Some((n, u)) => (Some(n), Some(u)),
         None => (None, None),
@@ -367,6 +412,7 @@ pub fn check_for_update(current_version: &str) -> Result<AppUpdateInfo, String> 
         installer_name,
         installer_url,
         checksums_url,
+        signature_url,
         release_notes,
         published_at,
         is_mock: false,
@@ -399,11 +445,15 @@ pub fn download_and_verify_update(
     if tag != format!("v{clean_ver}") {
         return Err("Release tag mismatch.".to_string());
     }
-    let (installer, checksums_url) = extract_release_assets(&json, clean_ver);
+    let (installer, checksums_url, signature_url) = extract_release_assets(&json, clean_ver);
     let (installer_name, installer_url) =
         installer.ok_or_else(|| "Installer asset missing from release.".to_string())?;
     let checksums_url =
         checksums_url.ok_or_else(|| "SHA256SUMS.txt is missing from release.".to_string())?;
+    let signature_url = signature_url.ok_or_else(|| {
+        "Release signature (SHA256SUMS.txt.sig) is missing. Refusing unverified update."
+            .to_string()
+    })?;
 
     // Strict filename guard: single safe basename ending in .exe
     if installer_name.contains('/')
@@ -416,13 +466,33 @@ pub fn download_and_verify_update(
 
     let agent = build_agent();
     let cs_resp = get_with_strict_redirects(&agent, &checksums_url)?;
-    let mut cs_text = String::new();
+    let mut cs_bytes = Vec::new();
     cs_resp
         .into_reader()
-        .take(MAX_CHECKSUM_BYTES)
-        .read_to_string(&mut cs_text)
+        .take(MAX_CHECKSUM_BYTES + 1)
+        .read_to_end(&mut cs_bytes)
         .map_err(|e| format!("Failed to read SHA256SUMS.txt: {e}"))?;
-    let expected_hash = parse_sha256_manifest(&cs_text, &installer_name)
+    if cs_bytes.len() as u64 > MAX_CHECKSUM_BYTES {
+        return Err("SHA256SUMS.txt exceeds maximum allowed size.".to_string());
+    }
+
+    let sig_resp = get_with_strict_redirects(&agent, &signature_url)?;
+    let mut sig_text = String::new();
+    sig_resp
+        .into_reader()
+        .take(MAX_SIG_BYTES + 1)
+        .read_to_string(&mut sig_text)
+        .map_err(|e| format!("Failed to read SHA256SUMS.txt.sig: {e}"))?;
+    if sig_text.len() as u64 > MAX_SIG_BYTES {
+        return Err("SHA256SUMS.txt.sig exceeds maximum allowed size.".to_string());
+    }
+
+    // Verify detached Ed25519 signature over raw manifest bytes before parsing any hashes.
+    verify_manifest_signature(&cs_bytes, &sig_text, &RELEASE_SIGNING_PUBLIC_KEY)?;
+
+    let cs_text = std::str::from_utf8(&cs_bytes)
+        .map_err(|_| "SHA256SUMS.txt is not valid UTF-8.".to_string())?;
+    let expected_hash = parse_sha256_manifest(cs_text, &installer_name)
         .ok_or_else(|| "Installer hash not found in SHA256SUMS.txt.".to_string())?;
 
     let update_dir = prepare_update_dir()?;
@@ -533,8 +603,9 @@ pub fn download_and_verify_update(
 
         #[cfg(windows)]
         let launched = if launch {
+            let sys32 = ws_platform::windows_system32_dir()?;
             std::process::Command::new(&final_path)
-                .current_dir(system32_dir())
+                .current_dir(sys32)
                 .spawn()
                 .map_err(|e| format!("Verified installer downloaded, but launch failed: {e}"))?;
             true
@@ -553,6 +624,7 @@ pub fn download_and_verify_update(
             installer_path: final_path.to_string_lossy().to_string(),
             sha256: computed,
             verified_checksum: true,
+            verified_signature: true,
             launched,
         })
     })();
@@ -578,6 +650,8 @@ mod tests {
         assert!(is_valid_semver("0.4.0"));
         assert!(is_valid_semver("v1.2.3"));
         assert!(!is_valid_semver("0.4.0-beta"));
+        assert!(!is_valid_semver("vv1.2.3"));
+        assert!(!is_valid_semver("01.02.03"));
         assert!(!is_valid_semver("../0.4.0"));
     }
 
@@ -692,25 +766,67 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "hits live GitHub release v1.0.3 over HTTPS"]
-    fn live_e2e_download_and_verify_v1_0_3() {
+    fn ed25519_manifest_signature_checks() {
+        use ed25519_dalek::{Signer, SigningKey};
+        let sk = SigningKey::from_bytes(&[7u8; 32]);
+        let pk = sk.verifying_key().to_bytes();
+        let manifest = b"aaaa  WINSpeedster_1.2.0_x64-setup.exe\r\n";
+        let sig = sk.sign(manifest);
+        let sig_hex: String = sig.to_bytes().iter().map(|b| format!("{b:02x}")).collect();
+
+        assert!(verify_manifest_signature(manifest, &format!("{sig_hex}\n"), &pk).is_ok());
+
+        // 1-byte tampered manifest rejected.
+        let tampered = b"aaab  WINSpeedster_1.2.0_x64-setup.exe\r\n";
+        assert!(verify_manifest_signature(tampered, &sig_hex, &pk).is_err());
+
+        // Tampered signature rejected.
+        let mut bad_sig = sig_hex.clone();
+        let flip = if bad_sig.starts_with('0') { "1" } else { "0" };
+        bad_sig.replace_range(0..1, flip);
+        assert!(verify_manifest_signature(manifest, &bad_sig, &pk).is_err());
+
+        // Wrong public key rejected.
+        let wrong_pk = SigningKey::from_bytes(&[9u8; 32]).verifying_key().to_bytes();
+        assert!(verify_manifest_signature(manifest, &sig_hex, &wrong_pk).is_err());
+
+        // Malformed / short / non-hex signature rejected.
+        assert!(verify_manifest_signature(manifest, "abcd", &pk).is_err());
+        assert!(verify_manifest_signature(manifest, &"z".repeat(128), &pk).is_err());
+        assert_eq!(
+            parse_hex_bytes::<32>(RELEASE_SIGNING_PUBLIC_KEY_HEX),
+            Some(RELEASE_SIGNING_PUBLIC_KEY)
+        );
+    }
+
+    #[test]
+    #[ignore = "hits live GitHub release v1.2.0 over HTTPS"]
+    fn live_e2e_download_and_verify_v1_2_0() {
         struct Cleanup(PathBuf);
         impl Drop for Cleanup {
             fn drop(&mut self) {
                 let _ = fs::remove_dir_all(&self.0);
             }
         }
-        let info = download_and_verify_update("1.0.0", "1.0.3", false)
-            .expect("live v1.0.3 download and SHA-256 verification failed");
+        let info = download_and_verify_update("1.1.0", "1.2.0", false)
+            .expect("live v1.2.0 download, Ed25519 signature, and SHA-256 verification failed");
         let _cleanup = std::path::Path::new(&info.installer_path)
             .parent()
             .map(|p| Cleanup(p.to_path_buf()));
         assert!(info.verified_checksum);
+        assert!(info.verified_signature);
         assert!(!info.launched);
-        assert_eq!(info.version, "1.0.3");
-        assert_eq!(
-            info.sha256,
-            "573090cf340f926dbb9cac3ee245590345468837775e218a31f5c8f7e688a741"
+        assert_eq!(info.version, "1.2.0");
+    }
+
+    #[test]
+    #[ignore = "hits live GitHub release v1.0.3 over HTTPS"]
+    fn live_e2e_rejects_unsigned_v1_0_3() {
+        let err = download_and_verify_update("1.0.0", "1.0.3", false)
+            .expect_err("unsigned v1.0.3 release must be rejected");
+        assert!(
+            err.to_ascii_lowercase().contains("signature"),
+            "unexpected error for unsigned release: {err}"
         );
     }
 }

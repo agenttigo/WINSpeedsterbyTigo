@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+AUTO_CONFIRM=0
+ARGS=()
+for arg in "$@"; do
+  if [ "$arg" = "--yes" ]; then
+    AUTO_CONFIRM=1
+  else
+    ARGS+=("$arg")
+  fi
+done
+
+if [ "${#ARGS[@]}" -lt 1 ] || [ "${#ARGS[@]}" -gt 2 ]; then
+  echo "Usage: $0 <tag> [private_key_path] [--yes] (or set WS_SIGNING_KEY)" >&2
+  exit 2
+fi
+
+TAG="${ARGS[0]}"
+KEY_PATH="${ARGS[1]:-${WS_SIGNING_KEY:-}}"
+if [ -z "$KEY_PATH" ]; then
+  echo "Usage: $0 <tag> <private_key_path> [--yes]" >&2
+  echo "Or set WS_SIGNING_KEY=/path/to/key" >&2
+  exit 2
+fi
+REPO="agenttigo/WINSpeedsterbyTigo"
+
+if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo "Error: tag must match vX.Y.Z (got: $TAG)" >&2
+  exit 2
+fi
+
+if [ ! -f "$KEY_PATH" ] || [ -L "$KEY_PATH" ]; then
+  echo "Error: private key file not found or is a symlink: $KEY_PATH" >&2
+  exit 1
+fi
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd -P)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd -P)"
+KEY_REAL="$(cd "$(dirname "$KEY_PATH")" && pwd -P)/$(basename "$KEY_PATH")"
+
+case "$KEY_REAL" in
+  "$REPO_ROOT"/*)
+    echo "Error: refusing to use a private key located inside the git repository." >&2
+    exit 1
+    ;;
+esac
+
+PUBKEY_HEX="$(awk '
+  /RELEASE_SIGNING_PUBLIC_KEY_HEX/ { found=1 }
+  found && match($0, /[0-9a-f]{64}/) { print substr($0, RSTART, RLENGTH); exit }
+' "$REPO_ROOT/src-tauri/src/updater.rs")"
+if [ -z "$PUBKEY_HEX" ]; then
+  echo "Error: could not extract embedded public key hex from src-tauri/src/updater.rs." >&2
+  exit 1
+fi
+
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+
+echo "Downloading release assets for $TAG..."
+gh release download "$TAG" --repo "$REPO" -D "$TMP"
+
+if [ ! -f "$TMP/SHA256SUMS.txt" ]; then
+  echo "Error: SHA256SUMS.txt is missing from release $TAG." >&2
+  exit 1
+fi
+
+if [ -f "$TMP/SHA256SUMS.txt.sig" ] && [ "$AUTO_CONFIRM" -ne 1 ]; then
+  echo "Warning: SHA256SUMS.txt.sig already exists on release $TAG." >&2
+  read -r -p "Overwrite existing signature? [y/N] " REPLY_OV
+  if ! [[ "$REPLY_OV" =~ ^[Yy]$ ]]; then
+    echo "Aborted."
+    exit 1
+  fi
+fi
+
+echo "Verifying SHA-256 checksums against downloaded binaries..."
+if command -v sha256sum >/dev/null 2>&1; then
+  (cd "$TMP" && sha256sum -c SHA256SUMS.txt)
+else
+  (cd "$TMP" && shasum -a 256 -c SHA256SUMS.txt)
+fi
+
+echo "Verifying GitHub Build Provenance Attestations for $TAG..."
+for f in "$TMP"/*; do
+  base="$(basename "$f")"
+  case "$base" in
+    SHA256SUMS.txt.sig) continue ;;
+    *)
+      gh attestation verify "$f" --repo "$REPO" --source-ref "refs/tags/$TAG"
+      ;;
+  esac
+done
+
+echo ""
+echo "Manifest to sign ($TAG/SHA256SUMS.txt):"
+cat "$TMP/SHA256SUMS.txt"
+echo ""
+
+if [ "$AUTO_CONFIRM" -ne 1 ]; then
+  read -r -p "Sign and upload SHA256SUMS.txt.sig for $TAG? [y/N] " REPLY
+  if ! [[ "$REPLY" =~ ^[Yy]$ ]]; then
+    echo "Aborted."
+    exit 1
+  fi
+fi
+
+SIG_OUT="$TMP/SHA256SUMS.txt.sig.new"
+cargo run --manifest-path "$REPO_ROOT/Cargo.toml" -p ws-sign --locked -- sign \
+  --key "$KEY_REAL" \
+  --in "$TMP/SHA256SUMS.txt" \
+  --out "$SIG_OUT"
+
+cargo run --manifest-path "$REPO_ROOT/Cargo.toml" -p ws-sign --locked -- verify \
+  --pubkey "$PUBKEY_HEX" \
+  --in "$TMP/SHA256SUMS.txt" \
+  --sig "$SIG_OUT"
+
+mv "$SIG_OUT" "$TMP/SHA256SUMS.txt.sig"
+gh release upload "$TAG" "$TMP/SHA256SUMS.txt.sig" --repo "$REPO" --clobber
+echo "Signed, verified, and uploaded SHA256SUMS.txt.sig for $TAG."

@@ -913,7 +913,7 @@ impl SystemProvider for MockWindowsProvider {
 
     fn list_restore_points(&self) -> Result<Vec<RestorePointInfo>, String> {
         let mut items = self.load_restore_points();
-        items.sort_by(|a, b| b.sequence_number.cmp(&a.sequence_number));
+        items.sort_by_key(|a| std::cmp::Reverse(a.sequence_number));
         Ok(items)
     }
 

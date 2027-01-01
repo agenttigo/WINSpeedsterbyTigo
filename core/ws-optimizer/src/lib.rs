@@ -315,7 +315,7 @@ pub fn list_installed_programs(
     provider: &dyn SystemProvider,
 ) -> Result<Vec<InstalledProgram>, String> {
     let mut items = provider.list_installed_programs()?;
-    items.sort_by(|a, b| a.display_name.to_lowercase().cmp(&b.display_name.to_lowercase()));
+    items.sort_by_key(|a| a.display_name.to_lowercase());
     Ok(items)
 }
 
@@ -515,7 +515,7 @@ pub fn scan_program_leftovers(
         }
     }
 
-    found.sort_by(|a, b| b.size_bytes.cmp(&a.size_bytes));
+    found.sort_by_key(|a| std::cmp::Reverse(a.size_bytes));
     found
 }
 

@@ -172,7 +172,7 @@ export function ConfirmModal({
             />
           )}
 
-          <div className="mt-5 flex justify-end gap-2.5">
+          <div className="mt-5 flex flex-wrap justify-end gap-2.5">
             <button
               ref={cancelBtnRef}
               type="button"

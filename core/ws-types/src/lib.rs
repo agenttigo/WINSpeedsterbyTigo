@@ -768,6 +768,8 @@ pub struct AppUpdateInfo {
     pub installer_name: Option<String>,
     pub installer_url: Option<String>,
     pub checksums_url: Option<String>,
+    #[serde(default)]
+    pub signature_url: Option<String>,
     pub release_notes: String,
     pub published_at: Option<String>,
     pub is_mock: bool,
@@ -780,6 +782,8 @@ pub struct DownloadedUpdateInfo {
     pub installer_path: String,
     pub sha256: String,
     pub verified_checksum: bool,
+    #[serde(default)]
+    pub verified_signature: bool,
     pub launched: bool,
 }
 

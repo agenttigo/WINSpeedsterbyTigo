@@ -236,7 +236,7 @@ where
             }
             let findings = inspect_file(p, rules);
             let cur = (done.fetch_add(1, Ordering::Relaxed) + 1) as u64;
-            if cur == 1 || cur == total || cur % step == 0 {
+            if cur == 1 || cur == total || cur.is_multiple_of(step) {
                 on_progress(cur, total);
             }
             Ok(findings)

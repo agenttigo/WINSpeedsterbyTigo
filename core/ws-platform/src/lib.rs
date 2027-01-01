@@ -514,8 +514,8 @@ pub fn decode_windows_console_output(bytes: &[u8]) -> String {
     }
     let decoded = if bytes.len() >= 2 && bytes.len() % 2 == 0 && bytes.iter().filter(|&&b| b == 0).count() > bytes.len() / 6 {
         let mut units = Vec::with_capacity(bytes.len() / 2);
-        for chunk in bytes.chunks_exact(2) {
-            units.push(u16::from_le_bytes([chunk[0], chunk[1]]));
+        for &chunk in bytes.as_chunks::<2>().0 {
+            units.push(u16::from_le_bytes(chunk));
         }
         String::from_utf16_lossy(&units)
     } else {

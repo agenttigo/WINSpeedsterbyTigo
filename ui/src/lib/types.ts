@@ -527,6 +527,7 @@ export interface AppUpdateInfo {
   installerName?: string | null;
   installerUrl?: string | null;
   checksumsUrl?: string | null;
+  signatureUrl?: string | null;
   releaseNotes: string;
   publishedAt?: string | null;
   isMock: boolean;
@@ -537,6 +538,7 @@ export interface DownloadedUpdateInfo {
   installerPath: string;
   sha256: string;
   verifiedChecksum: boolean;
+  verifiedSignature?: boolean;
   launched: boolean;
 }
 

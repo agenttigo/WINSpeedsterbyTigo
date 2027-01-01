@@ -15,7 +15,7 @@ pub fn helper_binary_path() -> Result<PathBuf, String> {
     let exe = std::env::current_exe().map_err(|_| "Cannot resolve current executable path.")?;
     let dir = exe
         .parent()
-        .ok_or_else(|| "Cannot resolve executable directory.")?;
+        .ok_or("Cannot resolve executable directory.")?;
     let candidate = dir.join(HELPER_EXE_NAME);
     let meta = fs::symlink_metadata(&candidate)
         .map_err(|_| "Elevated helper binary is not installed alongside the app.".to_string())?;

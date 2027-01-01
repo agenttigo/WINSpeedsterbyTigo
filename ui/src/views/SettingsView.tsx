@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import {
+  ArrowCircleUp,
   ArrowSquareOut,
   ArrowsClockwise,
   CheckCircle,
@@ -66,6 +67,7 @@ export function SettingsView({
   const [diagError, setDiagError] = useState<string | null>(null);
   const vtTitleId = useId();
   const vtDescId = useId();
+  const autoRpDescId = useId();
   const autoUpdDescId = useId();
   const updTitleId = useId();
   const updateSectionRef = useRef<HTMLElement>(null);
@@ -113,6 +115,7 @@ export function SettingsView({
   };
 
   const handleCheckUpdate = async () => {
+    if (checkingUpdate || downloadingUpdate) return;
     setCheckingUpdate(true);
     setUpdateError(null);
     try {
@@ -134,7 +137,7 @@ export function SettingsView({
       setConfirmUpdateOpen(false);
       pushToast({
         title: res.launched ? dict.updLaunchedToast : dict.updVerifiedToast,
-        detail: `SHA-256: ${res.sha256.slice(0, 12)}...`,
+        detail: `${res.verifiedSignature ? "Ed25519 OK · " : ""}SHA-256: ${res.sha256.slice(0, 12)}...`,
         tone: "success",
       });
     } catch (e) {
@@ -261,13 +264,17 @@ export function SettingsView({
             <div className="text-[14px] font-semibold text-[var(--ws-ink)]">
               {dict.autoRpLabel}
             </div>
-            <div className="mt-0.5 text-[12.5px] text-[var(--ws-ink-muted)]">
+            <div
+              id={autoRpDescId}
+              className="mt-0.5 text-[12.5px] text-[var(--ws-ink-muted)]"
+            >
               {dict.autoRpDesc}
             </div>
           </div>
           <GlassSwitch
             checked={settings.autoRestorePoint}
             label={dict.autoRpLabel}
+            describedBy={autoRpDescId}
             onChange={(next) => commit({ ...settings, autoRestorePoint: next })}
           />
         </div>
@@ -405,7 +412,7 @@ export function SettingsView({
               type="button"
               onClick={() => setShowVtKey((v) => !v)}
               aria-label={showVtKey ? dict.hideLabel : dict.showLabel}
-              className="rounded p-1 text-[var(--ws-ink-muted)] transition hover:bg-[var(--ws-pill-bg)] hover:text-[var(--ws-ink)]"
+              className="rounded p-1.5 text-[var(--ws-ink-muted)] transition hover:bg-[var(--ws-pill-bg)] hover:text-[var(--ws-ink)]"
             >
               {showVtKey ? (
                 <EyeSlash size={15} aria-hidden="true" />
@@ -437,7 +444,7 @@ export function SettingsView({
         </div>
       </section>
 
-      {/* App Updates (GitHub Releases + SHA-256 Verification) */}
+      {/* App Updates (GitHub Releases + Ed25519 + SHA-256 Verification) */}
       <section
         id="ws-app-update-section"
         ref={updateSectionRef}
@@ -454,15 +461,17 @@ export function SettingsView({
               {dict.updTitle}
             </h2>
             <p className="mt-0.5 text-[12.5px] text-[var(--ws-ink-muted)]">
-              {dict.updDesc} (v{appVersion})
+              {dict.updDesc} · v{appVersion}
             </p>
           </div>
           <button
             type="button"
             onClick={handleCheckUpdate}
-            disabled={checkingUpdate || downloadingUpdate}
-            aria-busy={checkingUpdate}
-            className="btn-ghost inline-flex items-center gap-1.5 px-3.5 py-2 text-[12.5px] font-semibold"
+            aria-disabled={checkingUpdate || downloadingUpdate || undefined}
+            aria-busy={checkingUpdate || undefined}
+            className={`btn-ghost inline-flex items-center gap-1.5 px-3.5 py-2 text-[12.5px] font-semibold ${
+              checkingUpdate || downloadingUpdate ? "cursor-wait opacity-60" : ""
+            }`}
           >
             <ArrowsClockwise
               size={14}
@@ -510,17 +519,22 @@ export function SettingsView({
           <div className="glass-subtle space-y-3 rounded-[14px] p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-[13.5px] font-semibold text-[var(--ws-ink)]">
-                <CheckCircle
-                  size={16}
-                  weight="duotone"
-                  aria-hidden="true"
-                  className={
-                    updateInfo.updateAvailable
-                      ? "text-[var(--ws-red)]"
-                      : "text-[var(--ws-ink)]"
-                  }
-                />
-                <span>
+                {updateInfo.updateAvailable ? (
+                  <ArrowCircleUp
+                    size={16}
+                    weight="duotone"
+                    aria-hidden="true"
+                    className="text-[var(--ws-red)]"
+                  />
+                ) : (
+                  <CheckCircle
+                    size={16}
+                    weight="duotone"
+                    aria-hidden="true"
+                    className="text-[var(--ws-ink)]"
+                  />
+                )}
+                <span role="status" aria-live="polite" aria-atomic="true">
                   {updateInfo.updateAvailable
                     ? `${dict.updAvailableLabel}: v${updateInfo.latestVersion}`
                     : `${dict.updUpToDateLabel} (v${updateInfo.latestVersion})`}
@@ -536,8 +550,9 @@ export function SettingsView({
             {updateInfo.releaseNotes && (
               <pre
                 tabIndex={0}
-                aria-label={dict.changelogTitle}
-                className="max-h-36 overflow-auto whitespace-pre-wrap rounded-[10px] border border-[var(--ws-glass-border)] bg-[var(--ws-panel-solid)] px-3 py-2 font-sans text-[12px] leading-[1.5] text-[var(--ws-ink-secondary)] focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--ws-red)]"
+                role="region"
+                aria-label={`${dict.changelogTitle} (v${updateInfo.latestVersion})`}
+                className="max-h-48 overflow-auto whitespace-pre-wrap rounded-[10px] border border-[var(--ws-glass-border)] bg-[var(--ws-panel-solid)] px-3 py-2 font-sans text-[12px] leading-[1.5] text-[var(--ws-ink-secondary)] focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--ws-red)]"
               >
                 {updateInfo.releaseNotes}
               </pre>
@@ -549,18 +564,30 @@ export function SettingsView({
               </p>
             )}
 
-            <div className="flex flex-wrap items-center gap-2.5">
-              {updateInfo.updateAvailable && updateInfo.installerUrl && (
-                <button
-                  type="button"
-                  disabled={downloadingUpdate}
-                  onClick={() => setConfirmUpdateOpen(true)}
-                  className="btn-red inline-flex items-center gap-1.5 px-4 py-2 text-[12.5px] font-semibold"
-                >
-                  <DownloadSimple size={14} aria-hidden="true" />
-                  {dict.updDownloadBtn}
-                </button>
+            {updateInfo.updateAvailable &&
+              updateInfo.installerUrl &&
+              (!updateInfo.checksumsUrl || !updateInfo.signatureUrl) && (
+                <InlineBanner
+                  tone="info"
+                  body={dict.updMissingSignatureNote}
+                />
               )}
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              {updateInfo.updateAvailable &&
+                updateInfo.installerUrl &&
+                updateInfo.checksumsUrl &&
+                updateInfo.signatureUrl && (
+                  <button
+                    type="button"
+                    disabled={downloadingUpdate}
+                    onClick={() => setConfirmUpdateOpen(true)}
+                    className="btn-red inline-flex items-center gap-1.5 px-4 py-2 text-[12.5px] font-semibold"
+                  >
+                    <DownloadSimple size={14} aria-hidden="true" />
+                    {dict.updDownloadBtn}
+                  </button>
+                )}
               {(() => {
                 const safeUrl = safeHttpsUrl(updateInfo.releaseUrl);
                 if (!safeUrl) return null;
@@ -579,7 +606,7 @@ export function SettingsView({
                       text={safeUrl}
                       label={dict.drvCopyUrlBtn}
                       copiedLabel={dict.drvCopiedMsg}
-                      ariaLabel={`${dict.drvCopyUrlBtn}: ${dict.updOpenReleaseBtn}`}
+                      ariaLabel={dict.updCopyReleaseAria}
                     />
                   </div>
                 );

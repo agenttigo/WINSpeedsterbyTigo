@@ -1,3 +1,4 @@
+use crate::safe_delete::{safe_delete_empty_dir_under, safe_delete_file_under};
 use crate::safety::is_protected_path;
 use chrono::Utc;
 use glob::Pattern;
@@ -20,7 +21,7 @@ const MAX_WALK_ENTRIES: usize = 500_000;
 
 fn is_real_dir(p: &Path) -> bool {
     fs::symlink_metadata(p)
-        .map(|m| m.is_dir() && !m.file_type().is_symlink())
+        .map(|m| m.is_dir() && !is_reparse_meta(&m))
         .unwrap_or(false)
 }
 
@@ -241,7 +242,7 @@ fn scan_single_rule(
         }
     }
 
-    samples.sort_by(|a, b| b.size_bytes.cmp(&a.size_bytes));
+    samples.sort_by_key(|a| std::cmp::Reverse(a.size_bytes));
 
     Ok(CleanerScanItem {
         rule_id: rule.id.clone(),
@@ -403,7 +404,7 @@ where
                     continue;
                 }
                 let path = entry.path();
-                if is_protected_path(path, whitelist) {
+                if is_protected_path(path, whitelist) || has_reparse_ancestor_from(&root, path) {
                     skipped += 1;
                     continue;
                 }
@@ -412,13 +413,13 @@ where
                     continue;
                 }
                 let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
-                match fs::remove_file(path) {
+                match safe_delete_file_under(Some(&root), path, whitelist) {
                     Ok(()) => {
                         deleted += 1;
                         freed += size;
                     }
                     Err(_) => {
-                        // Gracefully skip locked/in-use/permission-denied files
+                        // Gracefully skip locked/in-use/permission-denied/reparse files
                         skipped += 1;
                     }
                 }
@@ -478,7 +479,7 @@ pub fn delete_specific_files(paths: &[String], whitelist: &[String]) -> CleanExe
                 continue;
             }
         };
-        if meta.file_type().is_symlink() || !meta.is_file() {
+        if is_reparse_meta(&meta) || !meta.is_file() {
             skipped += 1;
             errors.push("Blocked symlink or non-regular file.".to_string());
             continue;
@@ -489,7 +490,7 @@ pub fn delete_specific_files(paths: &[String], whitelist: &[String]) -> CleanExe
             continue;
         }
         let size = meta.len();
-        match fs::remove_file(p) {
+        match safe_delete_file_under(None, p, whitelist) {
             Ok(()) => {
                 deleted += 1;
                 freed += size;
@@ -537,6 +538,18 @@ fn is_broad_app_data_root(p: &Path) -> bool {
         || normalized.ends_with("/users")
 }
 
+fn is_reparse_meta(meta: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        meta.file_type().is_symlink() || meta.file_attributes() & 0x0000_0400 != 0
+    }
+    #[cfg(not(windows))]
+    {
+        meta.file_type().is_symlink()
+    }
+}
+
 /// Returns `true` if `root` or any path component between `root` and `target` is a symlink/junction.
 pub fn has_reparse_ancestor_from(root: &Path, target: &Path) -> bool {
     let Ok(rel) = target.strip_prefix(root) else {
@@ -544,7 +557,7 @@ pub fn has_reparse_ancestor_from(root: &Path, target: &Path) -> bool {
     };
     let mut cur = root.to_path_buf();
     if fs::symlink_metadata(&cur)
-        .map(|m| m.file_type().is_symlink())
+        .map(|m| is_reparse_meta(&m))
         .unwrap_or(true)
     {
         return true;
@@ -552,7 +565,7 @@ pub fn has_reparse_ancestor_from(root: &Path, target: &Path) -> bool {
     for comp in rel.components() {
         cur.push(comp);
         if fs::symlink_metadata(&cur)
-            .map(|m| m.file_type().is_symlink())
+            .map(|m| is_reparse_meta(&m))
             .unwrap_or(true)
         {
             return true;
@@ -596,20 +609,24 @@ pub fn delete_leftover_paths_confined(
             errors.push(format!("Blocked protected path: {raw}"));
             continue;
         }
-        if let Some(roots) = allowed_roots {
-            let inside_allowed = roots.iter().any(|r| {
+        let matched_root: Option<&Path> = if let Some(roots) = allowed_roots {
+            let found = roots.iter().find(|r| {
                 if let (Ok(cr), Ok(cp)) = (fs::canonicalize(r), fs::canonicalize(p)) {
                     cp != cr && cp.starts_with(&cr) && !has_reparse_ancestor_from(r, p)
                 } else {
                     false
                 }
             });
-            if !inside_allowed {
+            if let Some(r) = found {
+                Some(r.as_path())
+            } else {
                 skipped += 1;
                 errors.push("Blocked leftover path outside allowed roots.".to_string());
                 continue;
             }
-        }
+        } else {
+            None
+        };
         let meta = match fs::symlink_metadata(p) {
             Ok(m) => m,
             Err(_) => {
@@ -617,7 +634,7 @@ pub fn delete_leftover_paths_confined(
                 continue;
             }
         };
-        if meta.file_type().is_symlink() {
+        if is_reparse_meta(&meta) {
             skipped += 1;
             errors.push("Blocked symlink leftover path.".to_string());
             continue;
@@ -625,7 +642,7 @@ pub fn delete_leftover_paths_confined(
 
         if meta.is_file() {
             let size = meta.len();
-            match fs::remove_file(p) {
+            match safe_delete_file_under(matched_root, p, whitelist) {
                 Ok(()) => {
                     deleted += 1;
                     freed += size;
@@ -650,6 +667,10 @@ pub fn delete_leftover_paths_confined(
                 .filter_map(Result::ok)
             {
                 let ep = entry.path();
+                if has_reparse_ancestor_from(p, ep) {
+                    skipped += 1;
+                    continue;
+                }
                 let em = match fs::symlink_metadata(ep) {
                     Ok(m) => m,
                     Err(_) => {
@@ -657,7 +678,7 @@ pub fn delete_leftover_paths_confined(
                         continue;
                     }
                 };
-                if em.file_type().is_symlink() {
+                if is_reparse_meta(&em) {
                     skipped += 1;
                     continue;
                 }
@@ -667,7 +688,8 @@ pub fn delete_leftover_paths_confined(
                 }
                 if em.is_file() {
                     let size = em.len();
-                    match fs::remove_file(ep) {
+                    // Confine children strictly inside leftover dir `p` to block sibling-root junction swaps.
+                    match safe_delete_file_under(Some(p), ep, whitelist) {
                         Ok(()) => {
                             deleted += 1;
                             freed += size;
@@ -681,12 +703,12 @@ pub fn delete_leftover_paths_confined(
                 }
             }
             for d in dirs_to_remove {
-                if fs::symlink_metadata(&d)
-                    .map(|m| m.is_dir() && !m.file_type().is_symlink())
-                    .unwrap_or(false)
-                {
-                    let _ = fs::remove_dir(d);
-                }
+                let dir_root = if d.as_path() == p {
+                    matched_root
+                } else {
+                    Some(p)
+                };
+                let _ = safe_delete_empty_dir_under(dir_root, &d, whitelist);
             }
         }
     }

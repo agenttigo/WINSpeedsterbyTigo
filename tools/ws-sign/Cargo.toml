@@ -1,0 +1,15 @@
+[package]
+name = "ws-sign"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Offline Ed25519 signing and verification tool for WINSpeedster SHA256SUMS.txt"
+
+[[bin]]
+name = "ws-sign"
+path = "src/main.rs"
+
+[dependencies]
+ed25519-dalek = { version = "2", features = ["rand_core"] }
+rand = "0.8"

@@ -10,11 +10,12 @@ members = [
     "core/ws-helper",
     "src-tauri",
     "installer",
+    "tools/ws-sign",
 ]
 resolver = "2"
 
 [workspace.package]
-version = "1.1.0"
+version = "1.2.0"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/agenttigo/WINSpeedsterbyTigo"
@@ -28,6 +29,7 @@ sysinfo = "0.33"
 walkdir = "2"
 rayon = "1.10"
 sha2 = "0.10"
+ed25519-dalek = "2"
 directories = "5"
 glob = "0.3"
 ureq = { version = "2", default-features = false, features = ["tls", "json"] }

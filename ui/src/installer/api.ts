@@ -39,7 +39,7 @@ const isTauri =
   ("__TAURI_INTERNALS__" in window || "__TAURI__" in window);
 
 const mockState: InstallerState = {
-  targetVersion: "1.1.0",
+  targetVersion: "1.2.0",
   installedVersion: "0.5.0",
   mode: "upgrade",
   installDir: "C:\\Program Files\\WINSpeedster",
