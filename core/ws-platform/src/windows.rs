@@ -990,7 +990,7 @@ if ($null -eq $pkgs) { '[]' } else { ConvertTo-Json -InputObject @($pkgs) -Compr
             };
             let display = pkg_name
                 .split('.')
-                .last()
+                .next_back()
                 .unwrap_or(&pkg_name)
                 .to_string();
             items.push(AppxPackageItem {

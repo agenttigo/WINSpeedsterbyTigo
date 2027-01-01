@@ -319,7 +319,7 @@ mod tests {
         // Leftover deletion must refuse the junction and leave victim untouched.
         let leftover_res = delete_leftover_paths_confined(
             &[junction.to_string_lossy().to_string()],
-            Some(&[root.clone()]),
+            Some(std::slice::from_ref(&root)),
             &[],
         );
         assert_eq!(leftover_res.deleted_files, 0);
