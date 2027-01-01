@@ -73,6 +73,7 @@
 !macroend
 
 !macro NSIS_HOOK_POSTINSTALL
+  WriteRegStr SHCTX "${UNINSTKEY}" "InstallLocation" "$INSTDIR"
   DetailPrint "WINSpeedster v${VERSION} installation completed."
 !macroend
 

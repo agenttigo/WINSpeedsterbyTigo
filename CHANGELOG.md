@@ -2,6 +2,14 @@
 
 All notable changes to WINSpeedster by Tigo are listed here, grouped consistently by what changed compared to the previous release.
 
+## [1.0.2] - 2027-01-01
+
+### Fixes
+
+- Set `bundle.publisher` to `agenttigo` and wrote `InstallLocation` from `NSIS_HOOK_POSTINSTALL` so Windows uninstall entries match the setup wrapper's checks cleanly.
+- Fixed post-install auto-launch in `ws-installer`: accepted unset or `"N/A"` publisher values when upgrading from `1.0.1` or earlier, resolved `install_dir` from `DisplayIcon` (and `UninstallString` on `HKLM` only) when `InstallLocation` is absent, searched standard install locations (`Program Files` and `%LOCALAPPDATA%`), and added short retries for transient Windows Defender locks on freshly written binaries.
+- Hid silent NSIS runs (`SW_HIDE` for `/S`) and updated `close_installer` to hide and close the window gracefully so Windows 11 DWM does not leave a lingering ghost window shadow frame.
+
 ## [1.0.1] - 2027-01-01
 
 ### Fixes

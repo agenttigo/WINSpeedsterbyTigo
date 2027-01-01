@@ -162,6 +162,47 @@ pub fn is_user_drop_directory(path: &Path) -> bool {
         || norm.contains(r"\windows\temp\")
 }
 
+pub fn extract_install_dir_from_display_icon(raw: &str) -> Option<PathBuf> {
+    extract_parent_if_exe(raw, "winspeedster.exe", true)
+}
+
+fn extract_parent_if_exe(raw: &str, expected_exe: &str, strip_icon_index: bool) -> Option<PathBuf> {
+    let mut trimmed = raw.trim();
+    if strip_icon_index {
+        if let Some((before_comma, after_comma)) = trimmed.rsplit_once(',') {
+            let idx = after_comma.trim();
+            if !idx.is_empty() && idx.bytes().all(|b| b.is_ascii_digit() || b == b'-') {
+                trimmed = before_comma.trim();
+            }
+        }
+    }
+    if trimmed.is_empty() || trimmed.len() > 4096 || trimmed.chars().any(|c| c.is_control()) {
+        return None;
+    }
+    if trimmed.starts_with('"') && trimmed.ends_with('"') && trimmed.len() >= 2 {
+        trimmed = &trimmed[1..trimmed.len() - 1];
+    }
+    if trimmed.contains('"')
+        || trimmed.is_empty()
+        || trimmed.starts_with(r"\\")
+        || trimmed.starts_with("//")
+        || !is_windows_absolute(trimmed)
+        || trimmed.split(['\\', '/']).any(|seg| seg == "..")
+    {
+        return None;
+    }
+    let normalized = trimmed.replace('/', "\\");
+    let (parent_str, file_name) = normalized.rsplit_once('\\')?;
+    if !file_name.eq_ignore_ascii_case(expected_exe) || parent_str.len() < 3 {
+        return None;
+    }
+    let parent = PathBuf::from(parent_str);
+    if is_user_drop_directory(&parent) {
+        return None;
+    }
+    Some(parent)
+}
+
 pub fn validate_uninstaller_path(raw: &str, install_dir: Option<&Path>) -> Result<PathBuf, String> {
     let mut trimmed = raw.trim();
     if trimmed.is_empty() || trimmed.len() > 4096 || trimmed.chars().any(|c| c.is_control()) {
@@ -262,7 +303,7 @@ mod win_impl {
         ShellExecuteExW, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS,
         SHELLEXECUTEINFOW,
     };
-    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOWNORMAL};
 
     const FILE_SHARE_READ: u32 = 0x0000_0001;
     const FILE_SHARE_DELETE: u32 = 0x0000_0004;
@@ -414,12 +455,13 @@ mod win_impl {
         let display_name = read_reg_string(hkey, "DisplayName");
         let publisher = read_reg_string(hkey, "Publisher");
         let install_loc = read_reg_string(hkey, "InstallLocation");
+        let display_icon = read_reg_string(hkey, "DisplayIcon");
         let uninstall_string = read_reg_string(hkey, "UninstallString");
         unsafe {
             let _ = RegCloseKey(hkey);
         }
 
-        // Verify DisplayName strictly; if Publisher is set, ensure it matches expected owners.
+        // Verify DisplayName strictly; accept unset/"N/A" Publisher for upgrades from <= 1.0.1.
         if !display_name
             .as_deref()
             .map(is_trusted_display_name)
@@ -428,13 +470,32 @@ mod win_impl {
             return None;
         }
         if let Some(pub_str) = publisher.as_deref() {
-            let pl = pub_str.to_ascii_lowercase();
-            if !(pl.contains("tigo") || pl.contains("winspeedster") || pl.contains("agenttigo")) {
+            let pl = pub_str.trim().to_ascii_lowercase();
+            if !pl.is_empty()
+                && pl != "n/a"
+                && !(pl.contains("tigo") || pl.contains("winspeedster") || pl.contains("agenttigo"))
+            {
                 return None;
             }
         }
-        // Require explicit InstallLocation to prevent circular parent() validation.
-        let install_dir = install_loc.map(PathBuf::from)?;
+        let install_dir = install_loc
+            .map(PathBuf::from)
+            .filter(|p| !is_user_drop_directory(p))
+            .or_else(|| {
+                display_icon
+                    .as_deref()
+                    .and_then(extract_install_dir_from_display_icon)
+            })
+            .or_else(|| {
+                // Only machine-wide HKLM entries may fall back to UninstallString parent.
+                if is_hkcu {
+                    None
+                } else {
+                    uninstall_string
+                        .as_deref()
+                        .and_then(|s| extract_parent_if_exe(s, "uninstall.exe", false))
+                }
+            })?;
         if is_hkcu && is_user_drop_directory(&install_dir) {
             return None;
         }
@@ -643,7 +704,11 @@ mod win_impl {
             },
             // Explicitly pin lpDirectory to System32 to avoid CWD DLL hijacking.
             lpDirectory: PCWSTR(work_dir.as_ptr()),
-            nShow: SW_SHOWNORMAL.0,
+            nShow: if args.eq_ignore_ascii_case("/S") {
+                SW_HIDE.0
+            } else {
+                SW_SHOWNORMAL.0
+            },
             ..Default::default()
         };
         if let Err(err) = unsafe { ShellExecuteExW(&mut info) } {
@@ -1133,23 +1198,48 @@ mod win_impl {
     }
 
     pub fn launch_app(detected: &DetectedInstall) -> Result<(), String> {
-        let dir = detected
-            .install_dir
-            .clone()
-            .unwrap_or_else(|| PathBuf::from(default_install_dir()));
-        if is_user_drop_directory(&dir) {
-            return Err("Refusing to launch from a temporary or Downloads directory.".to_string());
+        let mut candidates: Vec<PathBuf> = Vec::new();
+        if let Some(dir) = detected.install_dir.clone() {
+            candidates.push(dir);
         }
-        check_no_reparse_ancestors(&dir, true)?;
-        let exe = dir.join("winspeedster.exe");
-        if check_no_reparse_ancestors(&exe, true).is_err() || !exe.is_file() {
+        candidates.push(PathBuf::from(default_install_dir()));
+        if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
+            let base = local_app_data.trim_end_matches(['\\', '/']);
+            if !base.is_empty() {
+                candidates.push(PathBuf::from(format!(r"{base}\WINSpeedster")));
+            }
+        }
+
+        let mut target: Option<(PathBuf, PathBuf)> = None;
+        for dir in candidates {
+            if is_user_drop_directory(&dir) || check_no_reparse_ancestors(&dir, true).is_err() {
+                continue;
+            }
+            let exe = dir.join("winspeedster.exe");
+            if check_no_reparse_ancestors(&exe, true).is_ok() && exe.is_file() {
+                target = Some((dir, exe));
+                break;
+            }
+        }
+        let Some((dir, exe)) = target else {
             return Err("Installed winspeedster.exe was not found or is unsafe.".to_string());
+        };
+
+        // Retry briefly for transient Windows Defender scans locking a freshly written binary.
+        for attempt in 0..5u32 {
+            match Command::new(&exe).current_dir(&dir).spawn() {
+                Ok(_) => return Ok(()),
+                Err(e) => {
+                    let transient = matches!(e.raw_os_error(), Some(32) | Some(33));
+                    if transient && attempt < 4 {
+                        std::thread::sleep(std::time::Duration::from_millis(250));
+                        continue;
+                    }
+                    return Err("Failed to launch WINSpeedster.".to_string());
+                }
+            }
         }
-        Command::new(&exe)
-            .current_dir(&dir)
-            .spawn()
-            .map(|_| ())
-            .map_err(|_| "Failed to launch WINSpeedster.".to_string())
+        Err("Failed to launch WINSpeedster.".to_string())
     }
 }
 
@@ -1357,5 +1447,47 @@ mod tests {
             Some(install_dir)
         )
         .is_err());
+    }
+
+    #[test]
+    fn display_icon_install_dir_extraction() {
+        assert_eq!(
+            extract_install_dir_from_display_icon(
+                r#""C:\Program Files\WINSpeedster\winspeedster.exe",0"#
+            ),
+            Some(PathBuf::from(r"C:\Program Files\WINSpeedster"))
+        );
+        assert_eq!(
+            extract_install_dir_from_display_icon(
+                r"C:\Program Files\WINSpeedster\winspeedster.exe,0"
+            ),
+            Some(PathBuf::from(r"C:\Program Files\WINSpeedster"))
+        );
+        assert_eq!(
+            extract_install_dir_from_display_icon(
+                r"C:\Program Files\WINSpeedster\winspeedster.exe"
+            ),
+            Some(PathBuf::from(r"C:\Program Files\WINSpeedster"))
+        );
+        assert_eq!(
+            extract_install_dir_from_display_icon(
+                r"C:\Users\Alice\Downloads\WINSpeedster\winspeedster.exe,0"
+            ),
+            None
+        );
+        assert_eq!(
+            extract_install_dir_from_display_icon(r"\\server\share\winspeedster.exe"),
+            None
+        );
+        assert_eq!(
+            extract_install_dir_from_display_icon(
+                r"C:\Program Files\WINSpeedster\..\Other\winspeedster.exe"
+            ),
+            None
+        );
+        assert_eq!(
+            extract_install_dir_from_display_icon(r"C:\Program Files\WINSpeedster\evil.exe,0"),
+            None
+        );
     }
 }

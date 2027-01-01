@@ -5,7 +5,7 @@ mod engine;
 use engine::{InstallerAction, InstallerRunResult, InstallerState};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 struct ActionGuard(Arc<AtomicBool>);
 
@@ -91,7 +91,13 @@ fn launch_installed_app() -> Result<(), String> {
 
 #[tauri::command]
 fn close_installer(app: AppHandle) {
-    app.exit(0);
+    // Gracefully hide and close the window so Windows 11 DWM removes the shadow surface cleanly.
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.hide();
+        let _ = window.close();
+    } else {
+        app.exit(0);
+    }
 }
 
 fn main() {
