@@ -103,7 +103,7 @@ pnpm --dir ui build:installer
 
 ## Windows Releases & Verification
 
-GitHub Actions (`.github/workflows/build-windows.yml`) builds the portable `winspeedster.exe`, NSIS `-setup.exe`, and `.msi` packages on `windows-latest`, runs `pnpm --dir ui test`, `cargo test --workspace --locked`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo audit`, and `ws-helper.exe --selftest`, and publishes `SHA256SUMS.txt` on tagged releases. After each release builds, the maintainer signs `SHA256SUMS.txt` offline with an Ed25519 key (`scripts/sign-release.sh`) and uploads `SHA256SUMS.txt.sig`.
+GitHub Actions (`.github/workflows/build-windows.yml`) builds the portable `winspeedster.exe`, NSIS `-setup.exe`, and `.msi` packages on `windows-latest`, runs `pnpm --dir ui test`, `cargo test --workspace --locked`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo audit`, and `ws-helper.exe --selftest`, and creates a **draft** GitHub Release with `SHA256SUMS.txt`. The maintainer then runs `scripts/sign-release.sh`, which verifies checksums and GitHub Build Provenance Attestations, signs `SHA256SUMS.txt` offline with an Ed25519 key, uploads `SHA256SUMS.txt.sig`, and publishes the release so users never see an unsigned public release.
 
 Verify file integrity locally on Windows:
 

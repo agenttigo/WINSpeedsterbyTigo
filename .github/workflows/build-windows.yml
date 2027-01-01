@@ -232,20 +232,24 @@ jobs:
           ' CHANGELOG.md > release_notes.md || true
           cat release_notes.md
 
-      - name: Publish GitHub Release
+      - name: Create Draft GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           TAG_NAME: ${{ github.ref_name }}
         run: |
           if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            # Drop any stale signature so a rebuilt release cannot keep an outdated .sig.
+            gh release delete-asset "$TAG_NAME" SHA256SUMS.txt.sig --yes 2>/dev/null || true
             gh release upload "$TAG_NAME" release-flat/* --clobber
           elif [ -s release_notes.md ]; then
             gh release create "$TAG_NAME" release-flat/* \
+              --draft \
               --title "WINSpeedster $TAG_NAME" \
               --notes-file release_notes.md
           else
             gh release create "$TAG_NAME" release-flat/* \
+              --draft \
               --title "WINSpeedster $TAG_NAME" \
               --generate-notes
           fi

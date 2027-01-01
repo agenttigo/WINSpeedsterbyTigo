@@ -2,24 +2,25 @@
 set -euo pipefail
 
 AUTO_CONFIRM=0
+KEEP_DRAFT=0
 ARGS=()
 for arg in "$@"; do
-  if [ "$arg" = "--yes" ]; then
-    AUTO_CONFIRM=1
-  else
-    ARGS+=("$arg")
-  fi
+  case "$arg" in
+    --yes) AUTO_CONFIRM=1 ;;
+    --keep-draft) KEEP_DRAFT=1 ;;
+    *) ARGS+=("$arg") ;;
+  esac
 done
 
 if [ "${#ARGS[@]}" -lt 1 ] || [ "${#ARGS[@]}" -gt 2 ]; then
-  echo "Usage: $0 <tag> [private_key_path] [--yes] (or set WS_SIGNING_KEY)" >&2
+  echo "Usage: $0 <tag> [private_key_path] [--yes] [--keep-draft] (or set WS_SIGNING_KEY)" >&2
   exit 2
 fi
 
 TAG="${ARGS[0]}"
 KEY_PATH="${ARGS[1]:-${WS_SIGNING_KEY:-}}"
 if [ -z "$KEY_PATH" ]; then
-  echo "Usage: $0 <tag> <private_key_path> [--yes]" >&2
+  echo "Usage: $0 <tag> <private_key_path> [--yes] [--keep-draft]" >&2
   echo "Or set WS_SIGNING_KEY=/path/to/key" >&2
   exit 2
 fi
@@ -59,6 +60,7 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
 echo "Downloading release assets for $TAG..."
+IS_DRAFT="$(gh release view "$TAG" --repo "$REPO" --json isDraft --jq '.isDraft')"
 gh release download "$TAG" --repo "$REPO" -D "$TMP"
 
 if [ ! -f "$TMP/SHA256SUMS.txt" ]; then
@@ -102,7 +104,12 @@ cat "$TMP/SHA256SUMS.txt"
 echo ""
 
 if [ "$AUTO_CONFIRM" -ne 1 ]; then
-  read -r -p "Sign and upload SHA256SUMS.txt.sig for $TAG? [y/N] " REPLY
+  if [ "$IS_DRAFT" = "true" ] && [ "$KEEP_DRAFT" -ne 1 ]; then
+    PROMPT="Sign, upload SHA256SUMS.txt.sig, and publish draft release $TAG? [y/N] "
+  else
+    PROMPT="Sign and upload SHA256SUMS.txt.sig for $TAG? [y/N] "
+  fi
+  read -r -p "$PROMPT" REPLY
   if ! [[ "$REPLY" =~ ^[Yy]$ ]]; then
     echo "Aborted."
     exit 1
@@ -122,4 +129,14 @@ cargo run --manifest-path "$REPO_ROOT/Cargo.toml" -p ws-sign --locked -- verify 
 
 mv "$SIG_OUT" "$TMP/SHA256SUMS.txt.sig"
 gh release upload "$TAG" "$TMP/SHA256SUMS.txt.sig" --repo "$REPO" --clobber
-echo "Signed, verified, and uploaded SHA256SUMS.txt.sig for $TAG."
+gh release view "$TAG" --repo "$REPO" --json assets --jq '.assets[].name' | grep -qx 'SHA256SUMS.txt.sig' || {
+  echo "Error: SHA256SUMS.txt.sig was not confirmed on release $TAG." >&2
+  exit 1
+}
+
+if [ "$IS_DRAFT" = "true" ] && [ "$KEEP_DRAFT" -ne 1 ]; then
+  gh release edit "$TAG" --repo "$REPO" --draft=false
+  echo "Published signed release $TAG."
+else
+  echo "Signed, verified, and uploaded SHA256SUMS.txt.sig for $TAG."
+fi
