@@ -52,13 +52,15 @@ pub fn is_newer_version(current: &str, latest: &str) -> bool {
 }
 
 fn has_disallowed_url_path_chars(url: &str) -> bool {
-    let lower = url.to_ascii_lowercase();
-    url.contains('\\')
-        || url.contains('#')
-        || url.contains("..")
-        || lower.contains("%2e")
-        || lower.contains("%2f")
-        || lower.contains("%5c")
+    if url.contains('\\') || url.contains('#') {
+        return true;
+    }
+    // Check traversal and encoded separators only in the path segment so signed SAS MIME types (e.g. %2F) remain valid.
+    let path_lower = url.split('?').next().unwrap_or(url).to_ascii_lowercase();
+    path_lower.contains("..")
+        || path_lower.contains("%2e")
+        || path_lower.contains("%2f")
+        || path_lower.contains("%5c")
 }
 
 pub fn is_allowed_release_url(url: &str) -> bool {
@@ -140,7 +142,23 @@ fn get_with_strict_redirects(agent: &ureq::Agent, initial_url: &str) -> Result<u
         }
         let resp = req.call();
         match resp {
-            Ok(r) => return Ok(r),
+            Ok(r) => {
+                let status = r.status();
+                if matches!(status, 301 | 302 | 303 | 307 | 308) {
+                    let loc = r
+                        .header("location")
+                        .ok_or_else(|| "Redirect missing Location header.".to_string())?;
+                    if !is_allowed_download_url(loc) {
+                        return Err("Update redirect points to an untrusted host.".to_string());
+                    }
+                    url = loc.to_string();
+                    continue;
+                }
+                if !(200..300).contains(&status) {
+                    return Err(format!("GitHub returned HTTP {status} while fetching update."));
+                }
+                return Ok(r);
+            }
             Err(ureq::Error::Status(_code @ (301 | 302 | 303 | 307 | 308), r)) => {
                 let loc = r
                     .header("location")
@@ -489,6 +507,24 @@ mod tests {
         ));
         assert!(!is_allowed_download_url(
             "https://attacker.com/setup.exe"
+        ));
+        assert!(is_allowed_download_url(
+            "https://release-assets.githubusercontent.com/github-production-release-asset/123/abc?sp=r&rsct=application%2Foctet-stream&response-content-type=application%2Foctet-stream"
+        ));
+        assert!(!is_allowed_download_url(
+            "https://release-assets.githubusercontent.com/github-production-release-asset/123%2F..%2Fevil?sp=r"
+        ));
+        assert!(!is_allowed_download_url(
+            "https://release-assets.githubusercontent.com/github-production-release-asset/123%2e%2e/evil?sp=r"
+        ));
+        assert!(!is_allowed_download_url(
+            "https://release-assets.githubusercontent.com/github-production-release-asset/123%5cevil?sp=r"
+        ));
+        assert!(!is_allowed_download_url(
+            "https://release-assets.githubusercontent.com/github-production-release-asset/123#frag"
+        ));
+        assert!(!is_allowed_download_url(
+            r"https://release-assets.githubusercontent.com/github-production-release-asset/123\evil"
         ));
     }
 

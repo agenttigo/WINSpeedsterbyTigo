@@ -28,6 +28,7 @@ import { SegmentedControl } from "../components/ui/SegmentedControl";
 import { useToast } from "../components/ui/ToastProvider";
 import { api } from "../lib/api";
 import { formatBytes } from "../lib/format";
+import { formatUninstallerError } from "../lib/uninstallerError";
 import type { Dict } from "../lib/i18n";
 import type {
   AppxCategory,
@@ -526,16 +527,17 @@ export function OptimizerView({
     setBusyKey("program_uninstall");
     setError(null);
     try {
-      await api.uninstallProgram(target.id, false);
+      const msg = await api.uninstallProgram(target.id, false);
       setUninstallTarget(null);
+      const rebootNeeded = msg.includes("WS_UNINST_REBOOT_REQUIRED");
       pushToast({
-        title: `${dict.optUninstDoneToast}: ${target.displayName}`,
-        tone: "success",
+        title: `${rebootNeeded ? dict.optUninstRebootToast : dict.optUninstDoneToast}: ${target.displayName}`,
+        tone: rebootNeeded ? "info" : "success",
       });
       await Promise.all([loadPrograms(), onChanged()]);
       await handleScanLeftovers(target);
     } catch (e) {
-      setError(String(e));
+      setError(formatUninstallerError(e, dict));
       setUninstallTarget(null);
     } finally {
       setBusyKey(null);

@@ -2,6 +2,17 @@
 
 All notable changes to WINSpeedster by Tigo are listed here, grouped consistently by what changed compared to the previous release.
 
+## [1.0.3] - 2027-01-01
+
+### Fixes
+
+- Fixed the in-app updater failing with `"Installer hash not found in SHA256SUMS.txt"`: `get_with_strict_redirects` now explicitly follows `301`/`302`/`303`/`307`/`308` responses returned as `Ok(r)` when `ureq` redirects are disabled, and `has_disallowed_url_path_chars` validates traversal/encoded separators only on the URL path segment so signed GitHub Azure Blob SAS query parameters containing `%2F` (such as `application%2Foctet-stream`) succeed safely.
+- Treated MSI and `.exe` uninstaller exit codes `3010` and `1641` as success with a restart notice, and checked whether the uninstall registry entry was removed when Chromium/Edge/Copilot-style `.exe` uninstallers exit with code `19` or `20`.
+
+### Quality of Life
+
+- Added readable Hungarian and English explanations for uninstaller exit codes (`19`/`20`, `11111`, `1602`/`1223`, `1603`, `1605`, `1618`, `1619`/`1620`, and fallback codes) in `OptimizerView`.
+
 ## [1.0.2] - 2027-01-01
 
 ### Fixes

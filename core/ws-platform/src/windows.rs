@@ -1792,10 +1792,11 @@ Write-Output $cmd
                 .status()
                 .map_err(|e| format!("Failed to launch msiexec: {e}"))?;
             if !status.success() {
-                return Err(format!(
-                    "msiexec exited with status {}",
-                    status.code().unwrap_or(-1)
-                ));
+                let code = status.code().unwrap_or(-1);
+                if matches!(code, 3010 | 1641) {
+                    return Ok("WS_UNINST_REBOOT_REQUIRED".to_string());
+                }
+                return Err(format!("msiexec exited with status {code}"));
             }
             return Ok(format!("Uninstalled MSI package {guid}."));
         }
@@ -1843,10 +1844,23 @@ Write-Output $cmd
             .status()
             .map_err(|e| format!("Failed to launch uninstaller: {e}"))?;
         if !status.success() {
-            return Err(format!(
-                "Uninstaller exited with status {}",
-                status.code().unwrap_or(-1)
-            ));
+            let code = status.code().unwrap_or(-1);
+            if matches!(code, 3010 | 1641) {
+                return Ok("WS_UNINST_REBOOT_REQUIRED".to_string());
+            }
+            if matches!(code, 19 | 20) {
+                // Chromium/Edge/Copilot uninstallers often return 19/20 even after removing the app.
+                let still_exists = Self::ps_command_with_env(
+                    "if (Test-Path -LiteralPath $env:WS_REG_PATH) { '1' } else { '0' }",
+                    &[("WS_REG_PATH", &reg_path)],
+                )
+                .map(|s| s.trim() != "0")
+                .unwrap_or(true);
+                if !still_exists {
+                    return Ok(format!("Uninstaller completed for {key} (status {code})."));
+                }
+            }
+            return Err(format!("Uninstaller exited with status {code}"));
         }
         Ok(format!("Uninstaller completed for {key}."))
     }

@@ -4812,7 +4812,7 @@ dependencies = [
 
 [[package]]
 name = "winspeedster"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "chrono",
  "serde",
@@ -4890,7 +4890,7 @@ dependencies = [
 
 [[package]]
 name = "ws-cleaner"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "chrono",
  "glob",
@@ -4905,7 +4905,7 @@ dependencies = [
 
 [[package]]
 name = "ws-drivers"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "chrono",
  "directories",
@@ -4918,7 +4918,7 @@ dependencies = [
 
 [[package]]
 name = "ws-helper"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "directories",
  "serde",
@@ -4935,7 +4935,7 @@ dependencies = [
 
 [[package]]
 name = "ws-installer"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "directories",
  "serde",
@@ -4949,7 +4949,7 @@ dependencies = [
 
 [[package]]
 name = "ws-optimizer"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "walkdir",
  "ws-cleaner",
@@ -4959,7 +4959,7 @@ dependencies = [
 
 [[package]]
 name = "ws-platform"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "chrono",
  "directories",
@@ -4973,7 +4973,7 @@ dependencies = [
 
 [[package]]
 name = "ws-rollback"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "chrono",
  "directories",
@@ -4986,7 +4986,7 @@ dependencies = [
 
 [[package]]
 name = "ws-security"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "chrono",
  "directories",
@@ -5004,7 +5004,7 @@ dependencies = [
 
 [[package]]
 name = "ws-types"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "serde",
 ]

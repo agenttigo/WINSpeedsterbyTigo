@@ -234,6 +234,24 @@ const hu = {
     "Elindul a program saját eltávolítója. Utána a program megkeresi az esetleges maradék mappákat:",
   optUninstallingLabel: "Hivatalos eltávolító futtatása",
   optUninstDoneToast: "Eltávolítás kész",
+  optUninstRebootToast: "Eltávolítás kész, újraindítás szükséges",
+  optUninstErrCodeLabel: "kód",
+  optUninstErrCancelled:
+    "Az eltávolítást megszakítottad vagy visszautasítottad a jóváhagyást.",
+  optUninstErrBusyOrLocked:
+    "Az eltávolítás meghiúsult, mert a program egy fájlja használatban van vagy nincs elég jogosultság. Zárd be a futó alkalmazást (és a tálcaikonját), majd próbáld újra.",
+  optUninstErrAlreadyRemoved:
+    "Ez a program már nincs telepítve, vagy már korábban el lett távolítva. Frissítsd a listát.",
+  optUninstErrAnotherInstall:
+    "Már fut egy másik telepítés vagy Windows-frissítés. Várd meg a végét, majd próbáld újra.",
+  optUninstErrMissingPackage:
+    "A program telepítőcsomagja hiányzik vagy sérült. Telepítsd újra a programot, vagy töröld a Windows Gépházból.",
+  optUninstErrChromiumOrPartial:
+    "Chromium, Edge vagy Copilot típusú eltávolító részleges vagy már befejezett törlést jelezhet. Frissítsd a listát: ha még megjelenik, zárd be a böngészőt és a futó folyamatokat, vagy távolítsd el a Windows Gépházban.",
+  optUninstErrVendorCustom:
+    "Egyedi gyártói eltávolítási hiba (gyakori például CCleaner 7 vagy biztonsági programoknál, ha egy háttérszolgáltatás blokkolja a törlést). Zárd be a programot a tálcán, vagy távolítsd el a Windows Gépházban.",
+  optUninstErrGeneric: (code: number) =>
+    `A program saját eltávolítója hibával állt le (kód: ${code}). Zárd be a program háttérfolyamatait, vagy indítsd el az eltávolítást a Windows Gépház > Alkalmazások menüből.`,
   optLeftoverScanningLabel: "Maradék mappák keresése (AppData / ProgramData)",
   optLeftoverTitle: "Maradék mappák",
   optLeftoverNone: "Nem maradt azonosítható maradék mappa.",
@@ -778,6 +796,24 @@ const en: typeof hu = {
     "This launches the app's official uninstaller and then checks for leftover folders:",
   optUninstallingLabel: "Running official uninstaller",
   optUninstDoneToast: "Uninstall completed",
+  optUninstRebootToast: "Uninstall completed; restart required",
+  optUninstErrCodeLabel: "code",
+  optUninstErrCancelled:
+    "Uninstall was cancelled or administrator approval was declined.",
+  optUninstErrBusyOrLocked:
+    "Uninstall failed because a file is in use or permissions are insufficient. Close the app (including its tray icon) and retry.",
+  optUninstErrAlreadyRemoved:
+    "This program is already removed or no longer registered. Refresh the list.",
+  optUninstErrAnotherInstall:
+    "Another installation or Windows update is currently running. Wait for it to finish, then retry.",
+  optUninstErrMissingPackage:
+    "The installer package is missing or damaged. Reinstall the app first or remove it from Windows Settings.",
+  optUninstErrChromiumOrPartial:
+    "Chromium, Edge, or Copilot uninstallers can return this code after partial or completed removal. Refresh the list: if the app still appears, close the browser and background tasks or remove it in Windows Settings.",
+  optUninstErrVendorCustom:
+    "Vendor-specific uninstall error (common with CCleaner 7 or security suites when a background service blocks removal). Quit the app from the tray or remove it in Windows Settings.",
+  optUninstErrGeneric: (code: number) =>
+    `The app's own uninstaller stopped with an error (code: ${code}). Close its background processes or uninstall it from Windows Settings > Apps.`,
   optLeftoverScanningLabel: "Scanning leftover folders (AppData / ProgramData)",
   optLeftoverTitle: "Leftover folders",
   optLeftoverNone: "No matching leftover folders found.",

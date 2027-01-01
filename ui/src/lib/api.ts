@@ -74,7 +74,7 @@ const mockOverview: SystemOverview = {
   isPortable: false,
   isMockMode: true,
   platformLabel: "Browser UI Preview",
-  appVersion: "1.0.2",
+  appVersion: "1.0.3",
 };
 
 const mockCleanerScan: CleanerScanResult = {
@@ -694,8 +694,8 @@ export const api = {
   async checkAppUpdate(): Promise<AppUpdateInfo> {
     if (!isTauri) {
       return {
-        currentVersion: "1.0.2",
-        latestVersion: "1.0.2",
+        currentVersion: "1.0.3",
+        latestVersion: "1.0.3",
         updateAvailable: false,
         releaseUrl: "https://github.com/agenttigo/WINSpeedsterbyTigo/releases",
         installerName: null,
