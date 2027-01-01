@@ -76,11 +76,14 @@ if [ -f "$TMP/SHA256SUMS.txt.sig" ] && [ "$AUTO_CONFIRM" -ne 1 ]; then
 fi
 
 echo "Verifying SHA-256 checksums against downloaded binaries..."
+# Strip CRLF only for sha256sum -c; keep original SHA256SUMS.txt bytes untouched for attestation and signing.
+tr -d '\r' < "$TMP/SHA256SUMS.txt" > "$TMP/.verify.sums"
 if command -v sha256sum >/dev/null 2>&1; then
-  (cd "$TMP" && sha256sum -c SHA256SUMS.txt)
+  (cd "$TMP" && sha256sum -c .verify.sums)
 else
-  (cd "$TMP" && shasum -a 256 -c SHA256SUMS.txt)
+  (cd "$TMP" && shasum -a 256 -c .verify.sums)
 fi
+rm -f "$TMP/.verify.sums"
 
 echo "Verifying GitHub Build Provenance Attestations for $TAG..."
 for f in "$TMP"/*; do
